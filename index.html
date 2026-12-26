@@ -2239,6 +2239,7 @@
         pullFromRtdb(!cloudReady);
         releaseDue();
         flushOutbox();
+        pullGame();
         if (n++ % 3 === 0) { pullMessages(); keepLessons(); }
       }, 5000);
       document.addEventListener('visibilitychange', () => { if (!document.hidden) { pullFromRtdb(!cloudReady); pullMessages(); } });
@@ -2752,6 +2753,7 @@
         activeTab = 'home';
         render();
         visitTick();
+        pullGame();
         showToast(`أهلاً بك يا ${stu.name}!`);
         return;
       }
@@ -2780,6 +2782,8 @@
       stopTextEdit(true);
       closeModal();
       visitEnd();
+      if (arenaOn) arenaClose();
+      gameHead = null;
       activeTab = 'home';
       saveSession(null);
       sidebarOpen = false;
@@ -2834,21 +2838,59 @@
           { id: 'msgs', label: 'تنبيه الطلاب', icon: '📣', color: '#c0605a' },
           { id: 'activity', label: 'حضور الطلاب', icon: '🕒', color: '#3b6ea5', badge: onlineNow().length || '' },
           { id: 'game', label: 'لعبة', icon: '🧩', color: '#8e5bb5', action: 'drawGameModal()' },
+          { id: 'arena', label: 'مسابقة', icon: '🏁', color: '#a8553f', action: "openArena('arenaHost')" },
           { id: 'ladder', label: 'الألقاب والقوانين', icon: '🏆', color: '#b5753a' },
           { id: 'plan', label: 'المتون والمسارات', icon: '📚', color: '#4d7c5f' },
           { id: 'students', label: 'الطلاب', icon: '👥', color: '#5d6d7e' },
           { id: 'settings', label: 'الإعدادات', icon: '⚙️', color: '#7a6a55' }
         ]);
       }
-      return editedTiles('student', [
+      return withGame(editedTiles('student', [
         { id: 'lessons', label: 'درسي', icon: '🎧', color: '#1b5e43' },
         { id: 'recite', label: 'تسميعي', icon: '🎙️', color: '#2f7d9a', badge: newGrades(session.studentId) || '' },
         { id: 'map', label: 'نجومي', icon: '⭐', color: '#c9a227' },
         { id: 'ladder', label: 'لقبي', icon: '🏆', color: '#b5753a' }
-      ]);
+      ]));
     }
 
     // The teacher's own names, pictures, colours and order for the home tiles
+    /* ---------- The live contest (arena.js). A student's page knows of it only while he is invited ---------- */
+    let gameHead = null, arenaOn = false;
+    pullGame.shown = false;
+
+    function gameOpen(h) {
+      if (!h || !Array.isArray(h.to)) return false;
+      const t = serverNow();
+      return h.st === 'lobby' ? t - h.at < 3 * 36e5 : h.st === 'run' && t < Number(h.endAt) + 60000;
+    }
+
+    const invited = () => !!session && session.role === 'student' && gameOpen(gameHead) && gameHead.to.includes(session.studentId);
+
+    // The invitation takes the place of «درسي» and gives it back when the game is over
+    function withGame(items) {
+      return invited() && !textEdit ? items.map(t => t.id === 'lessons' ? { ...t, label: 'لعبة', icon: '🏁', color: '#a8553f', badge: '!', hidden: false, action: "openArena('arenaEnter')" } : t) : items;
+    }
+
+    async function pullGame() {
+      if (!session || session.role !== 'student' || arenaOn || !getClassKey()) return;
+      try {
+        const res = await fetch(rtdbBase() + '/hurras_alkanz/' + getClassKey() + '/game/head.json?t=' + Date.now(), { cache: 'no-store' });
+        if (res.ok) gameHead = await res.json();
+      } catch (e) {}
+      const on = invited();
+      if (on === pullGame.shown) return;
+      pullGame.shown = on;
+      if (activeTab === 'home') softRender();
+      if (on) chime();
+    }
+
+    async function openArena(fn) {
+      if (!getClassKey()) return showToast('فعّل حماية البيانات من الإعدادات أولاً.');
+      try { await loadScriptOnce('arena.js'); }
+      catch (e) { return showToast('تعذّر فتح اللعبة، تأكد من اتصال الإنترنت ثم أعد المحاولة.'); }
+      window[fn]();
+    }
+
     function editedTiles(role, items) {
       const mine = (state.tiles || {})[role] || {}, order = (state.tileOrder || {})[role] || [];
       const at = t => { const i = order.indexOf(t.id); return i < 0 ? 100 : i; };
@@ -8908,7 +8950,7 @@ ${esc(sub.feedback || '')}</textarea>
 
     // One message at a time, and never over something the student is doing
     function showNextMessage() {
-      if (checkReveal()) return;
+      if (arenaOn || checkReveal()) return;
       if (!session || session.role !== 'student' || textEdit || isRecording || submittingRecitation || clips.length) return;
       if (document.getElementById('globalModal').classList.contains('open')) return;
       const a = document.activeElement;
@@ -9230,7 +9272,8 @@ ${esc(sub.feedback || '')}</textarea>
       else if (visit.o) { // time counts only while the screen shows the app; a sleeping phone makes no ticks
         const add = Math.max(0, Math.min(12000, now - visitAt));
         visit.a += add;
-        visit.p[activeTab] = (visit.p[activeTab] || 0) + add;
+        const at = arenaOn ? 'game' : activeTab;
+        visit.p[at] = (visit.p[at] || 0) + add;
       }
       const back = !visit.o;
       visit.o = 1;
@@ -9244,7 +9287,8 @@ ${esc(sub.feedback || '')}</textarea>
       if (!visit || !visit.o) return;
       const now = Date.now(), add = Math.max(0, Math.min(12000, now - visitAt));
       visit.a += add;
-      visit.p[activeTab] = (visit.p[activeTab] || 0) + add;
+      const at = arenaOn ? 'game' : activeTab;
+        visit.p[at] = (visit.p[at] || 0) + add;
       visit.e = now;
       visit.o = 0;
       sendVisit(true);
@@ -9378,7 +9422,7 @@ ${esc(sub.feedback || '')}</textarea>
     function renderActivityView() {
       const today = dayKey(serverNow()), day = actDay || today, clock = t => new Date(t).toLocaleTimeString('ar-QA', { hour: 'numeric', minute: '2-digit' });
       const shift = n => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
-      const where = { home: 'الرئيسية', lessons: 'درسي', recite: 'تسميعي', map: 'نجومي', ladder: 'لقبي' };
+      const where = { home: 'الرئيسية', lessons: 'درسي', recite: 'تسميعي', map: 'نجومي', ladder: 'لقبي', game: 'اللعبة' };
       if (!getClassKey()) return '<div class="gold-card">فعّل حماية البيانات من الإعدادات أولاً، ليبدأ سجل الحضور.</div>';
       const head = `
         <div class="gold-card">
@@ -9428,9 +9472,10 @@ ${esc(sub.feedback || '')}</textarea>
       visitTick();
       syncClock();
       pullVisits();
+      pullGame();
       let n = 0;
       setInterval(() => { visitTick(); if (++n % 3 === 0 || (session && session.role === 'teacher' && !visitsLoaded)) pullVisits(); }, 5000);
-      document.addEventListener('visibilitychange', () => { if (document.hidden) visitPause(); else { visitTick(); syncClock(); pullVisits(); } });
+      document.addEventListener('visibilitychange', () => { if (document.hidden) visitPause(); else { visitTick(); syncClock(); pullVisits(); pullGame(); } });
       window.addEventListener('pagehide', visitPause);
     }
 

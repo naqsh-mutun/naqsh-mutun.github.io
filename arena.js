@@ -1,0 +1,725 @@
+/* نقش — the live contest. Loaded only when the teacher opens it, or a student enters a game he was invited to.
+   ES2018 at most (old iPads). Uses the app's own helpers from index.html.
+   Data: <class>/game = { head, qs, live:{ p:{stu:{a}}, r:{stu:{q0:{c,ms}}}, s:{q0:ms} } }. It never touches stars, riyals or lessons.
+   All phones follow one timetable counted from head.startAt (server time), so nobody has to lead the others. */
+(function () {
+  const REV = 6500, AV = ['🐎', '🦅', '🐪', '🦁', '🐆', '🦌', '🐺', '🦉', '🐬', '🦈'];
+  const KINDS = {
+    after: { v: 1, icon: '⛓️', name: 'ما البيت التالي؟', desc: 'يسمع بيتاً، ثم يختار بالسماع البيت الذي بعده.' },
+    num: { v: 1, icon: '🔢', name: 'كم رقم البيت؟', desc: 'يسمع بيتاً، ويختار رقمه في المتن.' },
+    poem: { v: 1, icon: '📚', name: 'من أي متن؟', desc: 'يسمع بيتاً، ويختار اسم المتن.' },
+    half: { icon: '✍️', name: 'أكمل الشطر', desc: 'يظهر صدر البيت، ويختار عجزه.',
+      how: 'اكتب كل بيت في سطر، وافصل بين الشطرين بثلاث نقاط.', eg: 'صدر البيت الأول ... عجز البيت الأول\nصدر البيت الثاني ... عجز البيت الثاني' },
+    word: { icon: '🔎', name: 'الكلمة المفقودة', desc: 'بيت نقصت منه كلمة، ويختارها.',
+      how: 'اكتب كل بيت في سطر، وضع الكلمة التي تريد إخفاءها بين قوسين.', eg: 'هنا بيت كامل فيه (كلمة) نخفيها\nوهنا بيت آخر نخفي منه (واحدة)' },
+    next: { icon: '📜', name: 'البيت التالي مكتوباً', desc: 'يقرأ بيتاً، ويختار الذي بعده.',
+      how: 'اكتب الأبيات متتالية، كل بيت في سطر. اترك سطراً فارغاً بين متن وآخر.', eg: 'البيت الأول\nالبيت الثاني\nالبيت الثالث\nالبيت الرابع' },
+    order: { icon: '🧱', name: 'رتّب الكلمات', desc: 'كلمات مبعثرة يرتبها بلمسها.',
+      how: 'اكتب كل شطر في سطر، من 3 كلمات إلى 9.', eg: 'شطر من أربع كلمات\nوشطر آخر في سطر جديد' },
+    ask: { icon: '💬', name: 'سؤال وجواب', desc: 'أسئلة تكتبها أنت.',
+      how: 'في كل سطر: السؤال = الجواب الصحيح / جواب خاطئ / جواب خاطئ', eg: 'من ناظم تحفة الأطفال؟ = الجمزوري / الشاطبي / ابن الجزري' }
+  };
+  const STYLE = `
+  #arena { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 95; overflow-y: auto; -webkit-overflow-scrolling: touch; color: #fdf6e3; background: radial-gradient(circle at 50% 0, #1f5a47 0, #0f3328 55%, #081d17 100%); direction: rtl; }
+  #arena .ar { position: relative; z-index: 2; max-width: 640px; min-height: 100%; margin: 0 auto; padding: calc(env(safe-area-inset-top, 0px) + 14px) 14px 26px; box-sizing: border-box; }
+  #arena .ar-top { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
+  #arena .ar-top strong { font-size: 19px; color: #f3d58a; }
+  #arena .ar-x { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 12px; padding: 9px 14px; font-size: 15px; }
+  #arena .ar-box { background: rgba(255,255,255,.07); border: 1px solid rgba(243,213,138,.35); border-radius: 18px; padding: 14px; margin-bottom: 14px; }
+  #arena h4 { margin: 0 0 9px; font-size: 16px; color: #f3d58a; }
+  #arena .ar-chips > button { margin: 0 0 8px 8px; }
+  #arena .ar-chip { background: rgba(255,255,255,.1); color: #fff; border: 1.5px solid rgba(255,255,255,.22); border-radius: 12px; padding: 9px 13px; font-size: 15.5px; font-weight: 700; }
+  #arena .ar-chip.on { background: #e2b53c; color: #2b1f05; border-color: #e2b53c; }
+  #arena .ar-kind { display: block; width: 100%; text-align: right; white-space: normal; margin: 0 0 8px; }
+  #arena .ar-pair { display: flex; margin: 0 0 8px; }
+  #arena .ar-pair .ar-kind { margin: 0; flex: 1; }
+  #arena .ar-pair .ar-edit { margin-right: 8px; flex: none; min-width: 74px; }
+  #arena .ar-kind:disabled { opacity: .5; }
+  #arena textarea { width: 100%; min-height: 190px; box-sizing: border-box; border-radius: 14px; border: 2px solid #d9a02d; background: #fdf6e3; color: #2b1f05; font-size: 18px; line-height: 2; padding: 12px; }
+  #arena .ar-prev { background: rgba(255,255,255,.08); border-radius: 12px; padding: 9px 12px; margin-bottom: 7px; line-height: 1.8; }
+  #arena .ar-prev.bad { background: rgba(232,105,79,.3); }
+  #arena .ar-hear { display: block; width: 100%; min-height: 76px; margin: 0 0 14px; border: 0; border-radius: 18px; font-size: 22px; font-weight: 800; color: #2b1f05; background: linear-gradient(180deg, #f7d77f, #d9a02d); }
+  #arena .ar-hear.on, #arena .ar-mini.on { background: #5cc489; }
+  #arena .ar-mini { flex: none; width: 92px; min-height: 60px; margin: 0 0 10px 8px; border: 0; border-radius: 16px; font-size: 17px; font-weight: 800; color: #2b1f05; background: #f0c75e; }
+  #arena .ar-pick { display: flex; }
+  #arena .ar-kind small { display: block; font-weight: 400; opacity: .85; margin-top: 2px; }
+  #arena .ar-go { width: 100%; min-height: 58px; border: 0; border-radius: 16px; font-size: 20px; font-weight: 800; color: #2b1f05; background: linear-gradient(180deg, #f7d77f, #d9a02d); box-shadow: 0 5px 0 #9a6d15; }
+  #arena .ar-go:disabled { filter: grayscale(.8); opacity: .6; }
+  #arena .ar-ghost { width: 100%; min-height: 46px; margin-top: 12px; border-radius: 14px; background: transparent; color: #fdf6e3; border: 1.5px solid rgba(255,255,255,.35); font-size: 16px; font-weight: 700; }
+  #arena .ar-q { text-align: center; font-size: 26px; line-height: 1.9; font-weight: 700; padding: 18px 12px; background: #fdf6e3; color: #3a2b0c; border-radius: 18px; border: 2px solid #d9a02d; margin-bottom: 14px; overflow-wrap: anywhere; }
+  #arena .ar-ask { text-align: center; font-size: 16px; color: #f3d58a; margin: 0 0 8px; font-weight: 700; }
+  #arena .ar-opt { display: block; width: 100%; min-height: 60px; margin: 0 0 10px; padding: 10px 14px; border-radius: 16px; border: 2px solid rgba(255,255,255,.28); background: rgba(255,255,255,.12); color: #fff; font-size: 21px; line-height: 1.7; font-weight: 700; white-space: normal; }
+  #arena .ar-opt.me { background: #e2b53c; color: #2b1f05; border-color: #fff3bf; }
+  #arena .ar-opt:disabled { opacity: 1; }
+  #arena .ar-opt.no:disabled { opacity: .45; }
+  #arena .ar-words { text-align: center; }
+  #arena .ar-words .ar-opt { display: inline-block; width: auto; min-height: 50px; margin: 5px; }
+  #arena .ar-line { min-height: 62px; border: 2px dashed rgba(243,213,138,.6); border-radius: 16px; padding: 8px; margin-bottom: 10px; text-align: center; font-size: 23px; line-height: 1.8; font-weight: 700; }
+  #arena .ar-time { height: 12px; border-radius: 9px; background: rgba(255,255,255,.15); overflow: hidden; margin-bottom: 14px; }
+  #arena .ar-time i { display: block; height: 100%; width: 100%; border-radius: 9px; background: linear-gradient(90deg, #f7d77f, #5cc489); }
+  #arena .ar-time.hot i { background: #e8694f; }
+  #arena .ar-who { text-align: center; margin-top: 12px; }
+  #arena .ar-who span { display: inline-block; margin: 3px 5px; padding: 5px 11px; border-radius: 20px; background: rgba(255,255,255,.1); font-size: 15px; opacity: .55; }
+  #arena .ar-who span.did { opacity: 1; background: rgba(92,196,137,.4); }
+  #arena .ar-lane { position: relative; height: 58px; margin-bottom: 8px; border-radius: 14px; background: linear-gradient(180deg, #d8b476, #c39a58); border: 1px solid rgba(0,0,0,.25); overflow: hidden; }
+  #arena .ar-lane:after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 12px; background: repeating-linear-gradient(0deg, #fff 0 8px, #222 8px 16px); }
+  #arena .ar-lane.mine { box-shadow: 0 0 0 3px #f7d77f; }
+  #arena .ar-lane b { position: absolute; right: 12px; bottom: 2px; font-size: 14px; color: #3a2b0c; z-index: 2; }
+  #arena .ar-lane em { position: absolute; left: 20px; bottom: 2px; font-size: 14px; font-style: normal; font-weight: 800; color: #3a2b0c; z-index: 2; }
+  #arena .ar-lane i { position: absolute; top: 1px; right: 0; font-size: 34px; line-height: 40px; font-style: normal; transition: right 1.6s cubic-bezier(.3,.1,.2,1); }
+  #arena .ar-lane i.run { animation: arRun .28s ease-in-out 6 alternate; }
+  @keyframes arRun { from { transform: translateY(0) rotate(0); } to { transform: translateY(-5px) rotate(4deg); } }
+  #arena .ar-res { text-align: center; font-size: 22px; font-weight: 800; margin-bottom: 10px; }
+  #arena .ar-count { display: flex; align-items: center; justify-content: center; min-height: 60vh; font-size: 130px; font-weight: 800; color: #f7d77f; }
+  #arena .ar-count span { animation: arPop .5s ease-out; }
+  @keyframes arPop { from { transform: scale(2.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
+  #arena .ar-seat { display: inline-block; width: 92px; margin: 6px; padding: 9px 4px; text-align: center; border-radius: 16px; background: rgba(255,255,255,.08); vertical-align: top; }
+  #arena .ar-seat i { display: block; font-size: 40px; line-height: 50px; font-style: normal; }
+  #arena .ar-seat.in { background: rgba(92,196,137,.28); border: 1.5px solid #5cc489; animation: arPop .4s ease-out; }
+  #arena .ar-seat.out i { filter: grayscale(1); opacity: .35; }
+  #arena .ar-av { font-size: 32px; background: rgba(255,255,255,.1); border: 2px solid transparent; border-radius: 14px; width: 56px; height: 56px; margin: 4px; padding: 0; }
+  #arena .ar-av.on { border-color: #f7d77f; background: rgba(247,215,127,.25); }
+  #arena .ar-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 8px; border-radius: 14px; background: rgba(10,25,40,.55); font-size: 18px; font-weight: 700; }
+  #arena .ar-row.first { background: linear-gradient(180deg, #f7d77f, #d9a02d); color: #2b1f05; font-size: 22px; }
+  #arena.fin { background: var(--sky); }
+  #arena.fin .sky-fire, #arena.fin .scenery { position: fixed; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; pointer-events: none; }
+  #arena.fin .ar { padding-bottom: 40px; }
+  @media (prefers-reduced-motion: reduce) { #arena * { animation: none !important; transition: none !important; } }`;
+
+  let G = null; // the game on the screen
+  let setup = null; // what the teacher last chose
+  const now = () => Date.now() + (G ? G.skew : 0);
+  const url = path => rtdbBase() + '/hurras_alkanz/' + getClassKey() + '/game' + (path ? '/' + path : '') + '.json';
+  const get = async path => { const r = await fetch(url(path) + '?t=' + Date.now(), { cache: 'no-store' }); if (!r.ok) throw new Error('get'); return r.json(); };
+  const put = async (path, v, method) => { const r = await fetch(url(path), { method: method || 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) }); if (!r.ok) throw new Error('put'); };
+  const shuffle = a => { const b = a.slice(); for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)), t = b[i]; b[i] = b[j]; b[j] = t; } return b; };
+  const bare = x => String(x).replace(/[\u064B-\u0652\u0670\u0640،؛؟!.:«»()\[\]]/g, '').trim();
+  const box = () => document.getElementById('arena');
+  const nameOf = id => (G.names && G.names[id]) || (state.students.find(x => x.id === id) || {}).name || '';
+
+  function paint(html, cls) {
+    let el = box();
+    if (!el) {
+      const st = document.createElement('style');
+      st.id = 'arenaStyle';
+      st.textContent = STYLE;
+      if (!document.getElementById('arenaStyle')) document.head.appendChild(st);
+      el = document.createElement('div');
+      el.id = 'arena';
+      el.setAttribute('data-noedit', '');
+      document.body.appendChild(el);
+    }
+    el.className = cls || '';
+    el.innerHTML = html;
+    el.scrollTop = 0;
+    arenaOn = true;
+  }
+
+  const topBar = (title, exit) => `<div class="ar-top"><strong>${title}</strong><button type="button" class="ar-x" onclick="${exit}">✕ خروج</button></div>`;
+
+  function beep(list, vol) {
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext, c = chime.ctx || (chime.ctx = new AC());
+      c.resume();
+      list.forEach(([f, at, len]) => {
+        const o = c.createOscillator(), g = c.createGain(), t = c.currentTime + at;
+        o.type = 'triangle';
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(vol || 0.2, t + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+        o.connect(g).connect(c.destination);
+        o.start(t);
+        o.stop(t + len + 0.05);
+      });
+    } catch (e) {}
+  }
+
+  /* ---------- Spoken questions: from the sounds already cut into verses ---------- */
+  function soundOf(t, n) { // the cut of this verse, from a voice the students may hear if there is one
+    const list = recitationsOf(t).filter(r => r.kind !== 'yt' && r.audioId && n >= r.first && n <= r.first + r.b.length - 2), r = list.find(x => !x.hidden) || list[0];
+    return r ? { id: r.audioId, s: r.b[n - r.first], e: r.b[n - r.first + 1] } : null;
+  }
+
+  function versesFor(ids, textId) { // textId: a whole poem; otherwise what all of them have memorized
+    const out = [];
+    state.texts.forEach(t => {
+      if ((textId && t.id !== textId) || !recitationsOf(t.id).length) return;
+      for (let n = 1; n <= Number(t.verses); n++) {
+        if (!soundOf(t.id, n)) continue;
+        if (!textId && !ids.every(id => {
+          const s = state.students.find(x => x.id === id) || {}, c = (s.completedTexts || {})[t.id];
+          return ((s.memorized || {})[t.id] || []).includes(n) || (c && c.doubled);
+        })) continue;
+        out.push({ t: t.id, n });
+      }
+    });
+    return out;
+  }
+
+  const shortName = t => (getTextById(t) || {}).shortTitle || (getTextById(t) || {}).title || '';
+
+  function spoken(kind, v, pool) {
+    const base = { k: kind, snd: soundOf(v.t, v.n), full: `${shortName(v.t)} — البيت ${v.n}`, tag: `${shortName(v.t)} ${v.n}` };
+    if (kind === 'num') {
+      const max = Number(getTextById(v.t).verses), near = [];
+      for (let d = 1; near.length < 6 && d < max; d++) [v.n - d, v.n + d].forEach(n => { if (n >= 1 && n <= max) near.push(n); });
+      const o = shuffle(near.slice(0, 5)).slice(0, 3).concat(v.n).sort((a, b) => a - b);
+      return o.length < 3 ? null : { ...base, q: shortName(v.t), o: o.map(n => 'البيت ' + n), a: o.indexOf(v.n) };
+    }
+    if (kind === 'poem') {
+      const others = shuffle(state.texts.filter(t => t.id !== v.t).map(t => t.shortTitle || t.title)).slice(0, 3), o = shuffle(others.concat(shortName(v.t)));
+      return o.length < 3 ? null : { ...base, q: '', o, a: o.indexOf(shortName(v.t)) };
+    }
+    if (!pool.some(x => x.t === v.t && x.n === v.n + 1)) return null;
+    const wrong = shuffle(pool.filter(x => x.t === v.t && x.n !== v.n && x.n !== v.n + 1).sort((a, b) => Math.abs(a.n - v.n) - Math.abs(b.n - v.n)).slice(0, 6)).slice(0, 2);
+    if (wrong.length < 2) return null;
+    const o = shuffle(wrong.map(x => x.n).concat(v.n + 1));
+    return { ...base, q: '', o: o.map((n, i) => ['الأول', 'الثاني', 'الثالث'][i]), os: o.map(n => soundOf(v.t, n)), a: o.indexOf(v.n + 1), full: `${shortName(v.t)} — بعد البيت ${v.n} يأتي البيت ${v.n + 1}` };
+  }
+
+  /* ---------- Written questions: only what the teacher himself has typed ---------- */
+  const typed = k => String((state.arenaTexts || {})[k] || '');
+
+  function readLines(k, raw) { // [{ q, a, x, full } or { bad }]
+    const out = [], lines = String(raw).split('\n').map(x => x.trim());
+    lines.forEach((line, i) => {
+      if (!line) return;
+      if (k === 'half') {
+        const h = line.split(/\s*(?:\.{2,}|…+|\*+|=|\||\t)\s*/).filter(Boolean);
+        out.push(h.length === 2 ? { q: h[0], a: h[1], full: h.join(' ... ') } : { bad: line, why: 'افصل بين الشطرين بثلاث نقاط ...' });
+      } else if (k === 'word') {
+        const m = line.match(/^(.*?)[(\[{«]\s*([^)\]}»]+?)\s*[)\]}»](.*)$/);
+        out.push(m && (m[1] + m[3]).trim() ? { q: (m[1] + ' ........ ' + m[3]).replace(/\s+/g, ' ').trim(), a: m[2], full: (m[1] + ' ' + m[2] + ' ' + m[3]).replace(/\s+/g, ' ').trim() } : { bad: line, why: 'ضع الكلمة المخفية بين قوسين' });
+      } else if (k === 'next') {
+        if (lines[i + 1]) out.push({ q: line, a: lines[i + 1], full: lines[i + 1] });
+      } else if (k === 'order') {
+        const w = line.split(/\s+/);
+        out.push(w.length >= 3 && w.length <= 9 ? { q: '', a: w.join(' '), full: w.join(' ') } : { bad: line, why: 'من 3 كلمات إلى 9' });
+      } else {
+        const m = line.match(/^(.+?)\s*=\s*(.+)$/), c = m ? m[2].split(/\s*\/\s*/).filter(Boolean) : [];
+        out.push(c.length ? { q: m[1], a: c[0], x: c.slice(1), full: c[0] } : { bad: line, why: 'السؤال = الجواب الصحيح / خطأ / خطأ' });
+      }
+    });
+    return out;
+  }
+
+  function written(k, raw) { // ready questions; the wrong choices are the answers of the other lines
+    const good = readLines(k, raw === undefined ? typed(k) : raw).filter(x => !x.bad), out = [];
+    good.forEach(x => {
+      const base = { k, q: x.q, full: x.full, tag: '«' + x.full.replace(/ \.\.\. /g, ' ').split(' ').slice(0, 4).join(' ') + '..»' };
+      if (k === 'order') {
+        const w = x.a.split(' ');
+        let o = shuffle(w);
+        for (let i = 0; i < 6 && o.join(' ') === x.a; i++) o = shuffle(w);
+        return out.push({ ...base, o, a: x.a });
+      }
+      const seen = [bare(x.a)], list = [x.a];
+      (x.x || []).concat(x.x && x.x.length ? [] : shuffle(good.filter(y => y !== x && y.a !== x.q).map(y => y.a))).forEach(y => { if (list.length < 4 && !seen.includes(bare(y))) { seen.push(bare(y)); list.push(y); } });
+      if (list.length < 2) return;
+      const o = shuffle(list);
+      out.push({ ...base, o, a: o.indexOf(x.a) });
+    });
+    return out;
+  }
+
+  function ready(k, o) { // how many questions this game can offer now
+    if (!KINDS[k].v) return written(k).length;
+    const pool = versesFor(Array.from(o.stu), o.text);
+    return pool.filter(v => spoken(k, v, pool)).length;
+  }
+
+  function questions(o) {
+    const pool = versesFor(Array.from(o.stu), o.text), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
+    const heaps = kinds.map(k => shuffle(KINDS[k].v ? pool.map(v => spoken(k, v, pool)).filter(Boolean) : written(k))).filter(h => h.length), out = [];
+    for (let i = 0; out.length < o.count && heaps.some(h => h.length); i++) { const h = heaps[i % heaps.length]; if (h.length) out.push(h.pop()); }
+    return out;
+  }
+
+  /* ---------- Playing a cut ---------- */
+  const soundsOf = qs => Array.from(new Set(qs.reduce((l, q) => l.concat(q.snd ? [q.snd.id] : [], (q.os || []).map(x => x.id)), [])));
+
+  async function prepare(g) { // the files are fetched while everybody is gathering
+    const ids = soundsOf(g.qs);
+    let ok = true;
+    for (const id of ids) {
+      if (G !== g) return false;
+      if (g.snd[id]) continue;
+      try {
+        const d = await fetchAudio(id);
+        const src = d && await openAudioSource(dataUrlToBlob(d));
+        if (!src) throw new Error('media');
+        if (G !== g) { src.destroy(); return false; }
+        g.snd[id] = src;
+      } catch (e) { ok = false; }
+    }
+    return ok;
+  }
+
+  function quiet() {
+    if (!G) return;
+    clearInterval(G.hear);
+    Object.keys(G.snd).forEach(id => { try { G.snd[id].pause(); } catch (e) {} });
+    const el = box();
+    if (el) el.querySelectorAll('.on[data-hear]').forEach(b => b.classList.remove('on'));
+  }
+
+  function hear(c, key) {
+    const g = G, src = g.snd[c.id];
+    quiet();
+    if (!src) { prepare(g).then(() => { if (G === g && g.snd[c.id]) hear(c, key); else showToast('لم يصل الصوت بعد، أعد اللمس.'); }); return; }
+    src.seek(c.s);
+    src.play();
+    const el = box().querySelector(`[data-hear="${key}"]`), t0 = Date.now();
+    if (el) el.classList.add('on');
+    g.hear = setInterval(() => { if (G !== g) return; if (src.now() >= c.e - 0.04 || Date.now() - t0 > (c.e - c.s) * 1000 + 4000) quiet(); }, 40);
+  }
+
+  window.arenaHear = function (k) { // -1: the question itself
+    const p = phase(), q = G.qs[p.i];
+    if (!q) return;
+    if (box().querySelector(`[data-hear="${k}"].on`)) return quiet();
+    hear(k < 0 ? q.snd : q.os[k], k);
+  };
+
+  /* ---------- The teacher prepares ---------- */
+  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', count: 10, sec: 45 });
+
+  window.arenaHost = async function () {
+    paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳</p></div>');
+    let g = null;
+    try { g = await get(''); } catch (e) {}
+    if (g && g.head && gameOpen(g.head)) {
+      G = fresh(g, true);
+      return begin();
+    }
+    if (!setup) setup = blank();
+    G = null;
+    drawSetup();
+  };
+
+  window.arenaSet = function (key, v) {
+    if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
+    else setup[key] = v;
+    if (key === 'kind') setup.sec = v === 'after' || v === 'mix' ? 45 : KINDS[v].v ? 20 : v === 'order' ? 30 : 20;
+    const top = box().scrollTop;
+    drawSetup();
+    box().scrollTop = top;
+  };
+
+  function drawSetup() {
+    const ids = Array.from(setup.stu), chip = (key, v, label) => `<button type="button" class="ar-chip ${setup[key] === v ? 'on' : ''}" aria-pressed="${setup[key] === v}" onclick="arenaSet('${key}', ${typeof v === 'number' ? v : `'${v}'`})">${label}</button>`;
+    const kindBtn = (k, small) => `<button type="button" class="ar-chip ar-kind ${setup.kind === k ? 'on' : ''}" aria-pressed="${setup.kind === k}" onclick="arenaSet('kind', '${k}')">${KINDS[k].icon} ${KINDS[k].name}<small>${small || KINDS[k].desc}</small></button>`;
+    const texts = state.texts.filter(t => versesFor([], t.id).length >= 4), voice = setup.kind === 'mix' || KINDS[setup.kind].v;
+    const have = setup.kind === 'mix' ? Object.keys(KINDS).reduce((n, k) => n + ready(k, setup), 0) : ready(setup.kind, setup), can = ids.length && have >= 3;
+    paint(`<div class="ar">
+      ${topBar('🏁 مسابقة بين الطلاب', 'arenaClose()')}
+      <p style="margin:0 0 12px; line-height:1.8; font-size:15px;">لا يعلم الطلاب بشيء حتى تضغط «ادعُهم إلى اللعبة». ولا تغيّر اللعبة نجومهم ولا أرصدتهم ولا دروسهم.</p>
+      <div class="ar-box"><h4>من يشارك؟</h4><div class="ar-chips">${activeStudents().map(x => `<button type="button" class="ar-chip ${setup.stu.has(x.id) ? 'on' : ''}" aria-pressed="${setup.stu.has(x.id)}" onclick="arenaSet('stu', '${x.id}')">${setup.stu.has(x.id) ? '✓ ' : ''}${esc(x.name)} <small>(${getStudentStats(x).totalVerses}★)</small></button>`).join('')}</div></div>
+      <div class="ar-box"><h4>🔊 تحديات صوتية</h4>${Object.keys(KINDS).filter(k => KINDS[k].v).map(k => kindBtn(k)).join('')}</div>
+      <div class="ar-box"><h4>✍️ تحديات مكتوبة، بنصوصك أنت</h4>
+        ${Object.keys(KINDS).filter(k => !KINDS[k].v).map(k => { const n = written(k).length; return `<div class="ar-pair">${n >= 3 ? kindBtn(k, `${KINDS[k].desc} (الأسئلة: ${n})`) : `<button type="button" class="ar-chip ar-kind" disabled>${KINDS[k].icon} ${KINDS[k].name}<small>${n ? 'أضف 3 أسئلة على الأقل' : 'فارغة، تنتظر نصوصك'}</small></button>`}<button type="button" class="ar-chip ar-edit" onclick="arenaEdit('${k}')">✏️ ${n ? 'تعديل' : 'أضف'}</button></div>`; }).join('')}
+      </div>
+      <div class="ar-box"><h4>🎲 منوّعة</h4><button type="button" class="ar-chip ar-kind ${setup.kind === 'mix' ? 'on' : ''}" aria-pressed="${setup.kind === 'mix'}" onclick="arenaSet('kind', 'mix')">من كل الألعاب الجاهزة<small>الصوتية، وما أضفت نصوصه من المكتوبة.</small></button></div>
+      ${voice ? `<div class="ar-box"><h4>أبيات التحدي الصوتي</h4><div class="ar-chips">
+        ${chip('text', '', `ما حفظوه جميعاً (${versesFor(ids, '').length})`)}${texts.map(t => chip('text', t.id, esc(t.shortTitle || t.title))).join('')}</div>
+        ${texts.length ? '' : '<p style="margin:4px 0 0; line-height:1.8;">لا يوجد صوت مقسّم بعد. قسّم صوتاً من «الدروس الصوتية».</p>'}</div>` : ''}
+      ${ids.length && have < 3 ? '<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">لا تكفي الأبيات لهذه اللعبة. قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.</p>' : ''}
+      <div class="ar-box"><h4>عدد الأسئلة</h4><div class="ar-chips">${[5, 10, 15].map(x => chip('count', x, x)).join('')}</div>
+        <h4 style="margin-top:8px;">مهلة السؤال</h4><div class="ar-chips">${[10, 20, 30, 45, 60].map(x => chip('sec', x, x + ' ث')).join('')}</div></div>
+      <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">📨 ادعُهم إلى اللعبة</button>
+      <button type="button" class="ar-ghost" ${have >= 3 ? '' : 'disabled style="opacity:.5;"'} onclick="arenaDemo()">👁️ جرّبها وحدك، ولا يعلم أحد</button>
+    </div>`);
+  }
+
+  /* The teacher types the texts of a written game */
+  window.arenaEdit = function (k) {
+    const g = KINDS[k];
+    paint(`<div class="ar">
+      <div class="ar-top"><strong>${g.icon} نصوص «${g.name}»</strong><button type="button" class="ar-x" onclick="arenaEditDone('${k}', false)">رجوع</button></div>
+      <p style="margin:0 0 10px; line-height:1.9; font-size:16px;">${g.how}</p>
+      <textarea id="arText" class="book-font" aria-label="نصوص ${g.name}" placeholder="${esc(g.eg)}" oninput="arenaPreview('${k}')">${'\n' + esc(typed(k))}</textarea>
+      <button type="button" class="ar-go" style="margin:12px 0;" onclick="arenaEditDone('${k}', true)">💾 حفظ</button>
+      <div id="arPrev"></div>
+    </div>`);
+    arenaPreview(k);
+  };
+
+  window.arenaPreview = function (k) {
+    const raw = document.getElementById('arText').value, all = readLines(k, raw), n = written(k, raw).length;
+    document.getElementById('arPrev').innerHTML = !raw.trim() ? '' : `<h4>${n >= 3 ? `✓ جاهزة، عدد الأسئلة: ${n}` : `${n} من 3 أسئلة على الأقل`}</h4>` + all.map(x => x.bad
+      ? `<div class="ar-prev bad">⚠️ ${esc(x.bad)}<br><small>${x.why}</small></div>`
+      : `<div class="ar-prev book-font">${k === 'order' ? '' : esc(x.q) + '<br>'}<span style="color:#8ff0b5;">✓ ${esc(x.a)}</span>${x.x && x.x.length ? `<br><small>✗ ${x.x.map(esc).join('، ')}</small>` : ''}</div>`).join('');
+  };
+
+  window.arenaEditDone = function (k, save, sure) {
+    const v = document.getElementById('arText').value.trim();
+    if (!save && v !== typed(k).trim() && !sure) return askConfirm('الرجوع دون حفظ', 'لم تحفظ ما كتبته. هل تريد الرجوع دون حفظه؟', 'نعم، ارجع', () => arenaEditDone(k, false, true));
+    if (save) {
+      state.arenaTexts = { ...(state.arenaTexts || {}), [k]: v };
+      saveState();
+      showToast('حُفظت النصوص ✓');
+    }
+    drawSetup();
+  };
+
+  const headOf = (qs, st) => ({ id: newMediaId('g'), to: Array.from(setup.stu), st, at: 0, n: qs.length, sec: setup.sec, kind: setup.kind });
+
+  window.arenaInvite = async function () {
+    const qs = questions(setup);
+    if (qs.length < 3) return showToast('لا تكفي الأسئلة لهذه اللعبة.');
+    const g = { head: headOf(qs, 'lobby'), qs };
+    G = fresh(g, true);
+    await clock();
+    g.head.at = now();
+    try { await put('', g); } catch (e) { G = null; return showToast('تعذّرت الدعوة، تأكد من اتصال الإنترنت.'); }
+    if (qs.length < setup.count) showToast(`عدد الأسئلة ${qs.length}، بحسب المتاح.`);
+    begin();
+  };
+
+  // The teacher alone, with two imagined students: nothing is sent anywhere
+  window.arenaDemo = async function () {
+    const qs = questions({ ...setup, count: Math.min(5, setup.count) });
+    if (qs.length < 3) return showToast('لا تكفي الأسئلة لهذه اللعبة.');
+    const g = G = fresh({ head: { ...headOf(qs, 'run'), to: ['me', 'b1', 'b2'] }, qs, live: { p: { me: { a: 0 }, b1: { a: 1 }, b2: { a: 2 } }, r: {}, s: {} } }, false);
+    Object.assign(g, { demo: true, me: 'me', skew: 0, names: { me: 'أنت', b1: 'طالب أول', b2: 'طالب ثانٍ' } });
+    paint(`<div class="ar">${topBar('تجربة', 'arenaClose()')}<p style="text-align:center; padding-top:35vh;">⏳ جارٍ تجهيز الصوت...</p></div>`);
+    if (!await prepare(g) && G === g) showToast('تعذّر تجهيز بعض الأصوات.');
+    if (G !== g) return;
+    g.head.startAt = Date.now() + 3600;
+    begin();
+  };
+
+  /* ---------- The student enters ---------- */
+  window.arenaEnter = async function () {
+    paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳ جارٍ الدخول...</p></div>');
+    try {
+      const g = await get('');
+      if (!g || !g.head || !gameOpen(g.head) || !g.head.to.includes(session.studentId)) throw new Error('over');
+      G = fresh(g, false);
+      G.me = session.studentId;
+      await clock();
+      await seat();
+      begin();
+    } catch (e) {
+      arenaClose();
+      showToast(e.message === 'over' ? 'انتهت اللعبة.' : 'تعذّر الدخول، تأكد من اتصال الإنترنت.');
+    }
+  };
+
+  async function seat(a) {
+    const p = G.live.p, mine = p[G.me];
+    if (a === undefined) a = mine ? mine.a : AV.findIndex((x, i) => !Object.keys(p).some(k => p[k].a === i));
+    const g = G;
+    p[g.me] = { a: Math.max(0, a), ok: g.heard ? 1 : 0 };
+    await put('live/p/' + g.me, p[g.me]);
+  }
+
+  window.arenaAvatar = function (a) { seat(a).catch(() => {}); G.shown = ''; step(); };
+
+  /* ---------- The game itself ---------- */
+  function fresh(g, host) {
+    const l = g.live || {};
+    return { head: g.head, qs: g.qs || [], live: { p: l.p || {}, r: l.r || {}, s: l.s || {} }, host, me: '', skew: clockSkew, shown: '', mine: {}, order: [], cut: {}, snd: {}, busy: false, last: 0, timer: 0 };
+  }
+
+  async function clock() { // the best of three: how far this phone is from the server, to a fraction of a second
+    const g = G;
+    let best = 1e9;
+    for (let i = 0; i < 3; i++) try {
+      const path = presenceUrl('t_' + (g.me || 'host')), t0 = Date.now();
+      await fetch(path, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: '{".sv":"timestamp"}' });
+      const t1 = Date.now(), t = Number(await (await fetch(path + '?t=' + t1, { cache: 'no-store' })).json());
+      if (t && t1 - t0 < best) { best = t1 - t0; g.skew = t - (t0 + t1) / 2; }
+    } catch (e) {}
+  }
+
+  function begin() {
+    closeModal();
+    clearInterval(G.timer);
+    const g = G;
+    if (g.host) clock();
+    if (!g.demo && !g.heard) prepare(g).then(ok => {
+      if (G !== g || !ok) return;
+      g.heard = true;
+      if (g.me && g.live.p[g.me]) seat(g.live.p[g.me].a).catch(() => {});
+    });
+    g.timer = setInterval(() => { if (G !== g) return clearInterval(g.timer); step(); }, 120);
+    step();
+  }
+
+  function phase() {
+    const h = G.head;
+    if (h.st === 'lobby') return { ph: 'lobby' };
+    let at = h.startAt;
+    const t = now();
+    if (t < at) return { ph: 'count', left: at - t };
+    for (let i = 0; i < h.n; i++) {
+      const ask = h.sec * 1000 - (Number(G.live.s['q' + i]) || 0);
+      if (t < at + ask) return { ph: 'ask', i, left: at + ask - t, at };
+      if (t < at + ask + REV) return { ph: 'show', i, left: at + ask + REV - t };
+      at += ask + REV;
+    }
+    return { ph: 'end' };
+  }
+
+  function points(id, upto) {
+    let sum = 0, ok = 0;
+    const r = G.live.r[id] || {};
+    for (let i = 0; i <= upto; i++) {
+      const x = r['q' + i];
+      if (x && x.c === G.qs[i].a) { ok++; sum += 100 + Math.round(100 * Math.max(0, 1 - x.ms / (G.head.sec * 1000))); }
+    }
+    return { sum, ok };
+  }
+
+  const players = () => G.head.to.filter(id => G.live.p[id]);
+
+  function step() {
+    const g = G, p = phase(), key = p.ph + (p.i === undefined ? '' : p.i);
+    if (key !== g.shown) {
+      g.shown = key;
+      if (p.ph === 'ask') g.order = [];
+      ({ lobby: drawLobby, count: drawCount, ask: drawAsk, show: drawShow, end: drawEnd })[p.ph](p);
+    }
+    if (p.ph === 'count') {
+      const n = Math.ceil(p.left / 1000), el = box().querySelector('.ar-count');
+      if (el && el.dataset.n !== String(n)) { el.dataset.n = n; el.innerHTML = `<span>${n > 3 ? 'استعدّ' : n}</span>`; el.style.fontSize = n > 3 ? '56px' : ''; beep([[n > 3 ? 392 : 523, 0, 0.18]]); }
+    }
+    if (p.ph === 'ask') {
+      const bar = box().querySelector('.ar-time'), total = g.head.sec * 1000;
+      if (bar) { bar.firstChild.style.width = Math.max(0, Math.min(100, p.left / total * 100)) + '%'; bar.classList.toggle('hot', p.left < 5000); }
+      if (g.demo) bots(p);
+      who(p.i);
+      if (g.host && p.left > 2600 && !g.cut['q' + p.i]) { // everyone has answered: no need to wait
+        const all = players();
+        if (all.length && all.every(id => (g.live.r[id] || {})['q' + p.i])) {
+          const v = Math.round(p.left - 1600);
+          g.cut['q' + p.i] = 1;
+          put('live/s/q' + p.i, v).then(() => { g.live.s['q' + p.i] = v; }).catch(() => { delete g.cut['q' + p.i]; });
+        }
+      }
+    }
+    resend();
+    const every = p.ph === 'ask' || p.ph === 'count' ? 900 : p.ph === 'show' ? 1500 : 1800;
+    if (!g.demo && !g.busy && Date.now() - g.last > every) pull(p);
+  }
+
+  async function pull(p) {
+    const g = G;
+    g.busy = true;
+    try {
+      const [h, l] = await Promise.all([get('head'), get('live')]);
+      if (G !== g) return;
+      if (!h) { // the teacher has ended it
+        if (!g.host) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); }
+      } else if (h.id !== g.head.id) { // another round
+        if (g.host) return;
+        if (!h.to.includes(g.me)) { arenaClose(); return; }
+        const n = fresh(await get(''), false);
+        if (G !== g) return;
+        n.me = g.me; n.skew = g.skew;
+        quiet();
+        n.snd = g.snd; // the sounds already here
+        const seatOf = (g.live.p[g.me] || {}).a;
+        G = n;
+        hush();
+        await seat(seatOf).catch(() => {});
+        begin();
+      } else {
+        const mine = g.live.r[g.me], sit = g.live.p[g.me], was = JSON.stringify(g.live.p);
+        g.head = h;
+        g.live = { p: (l && l.p) || {}, r: (l && l.r) || {}, s: { ...g.live.s, ...((l && l.s) || {}) } };
+        if (g.me) { g.live.r[g.me] = { ...(g.live.r[g.me] || {}), ...(mine || {}) }; if (sit) g.live.p[g.me] = sit; }
+        if (p.ph === 'lobby' && was !== JSON.stringify(g.live.p)) { g.shown = ''; }
+        if (p.ph === 'end' && !g.settled) { g.settled = true; g.shown = ''; } // the last answers have arrived
+      }
+      g.net = true;
+    } catch (e) { g.net = false; }
+    g.last = Date.now();
+    g.busy = false;
+  }
+
+  function resend() { // an answer that the network lost goes again
+    const g = G;
+    if (g.demo || !g.me) return;
+    Object.keys(g.mine).forEach(q => {
+      const x = g.mine[q];
+      if (x.sent || x.going || Date.now() - (x.tried || 0) < 1000) return;
+      x.going = true;
+      x.tried = Date.now();
+      put('live/r/' + g.me + '/' + q, x.v).then(() => { x.sent = true; }).catch(() => {}).then(() => { x.going = false; });
+    });
+  }
+
+  function answer(c) {
+    const p = phase(), q = 'q' + p.i;
+    if (p.ph !== 'ask' || !G.me || (G.live.r[G.me] || {})[q]) return false;
+    const v = { c, ms: Math.max(0, Math.round(now() - p.at)) };
+    G.live.r[G.me] = { ...(G.live.r[G.me] || {}), [q]: v };
+    G.mine[q] = { v };
+    beep([[660, 0, 0.12]]);
+    resend();
+    return true;
+  }
+
+  window.arenaPick = function (c) {
+    if (!answer(c)) return;
+    quiet();
+    box().querySelectorAll('.ar-opt').forEach((b, i) => { b.disabled = true; b.classList.add(i === c ? 'me' : 'no'); });
+  };
+
+  window.arenaWord = function (i) {
+    const p = phase(), q = G.qs[p.i];
+    if (p.ph !== 'ask' || !G.me || G.order.includes(i) || (G.live.r[G.me] || {})['q' + p.i]) return;
+    G.order.push(i);
+    if (G.order.length === q.o.length) answer(G.order.map(k => q.o[k]).join(' '));
+    words(q, p.i);
+  };
+  window.arenaBack = function () { const p = phase(); if (p.ph !== 'ask') return; G.order.pop(); words(G.qs[p.i], p.i); };
+
+  function words(q, i) {
+    const el = box().querySelector('.ar-build'), done = !!(G.live.r[G.me] || {})['q' + i];
+    if (!el) return;
+    el.innerHTML = `<div class="ar-line book-font">${G.order.map(k => esc(q.o[k])).join(' ') || '&nbsp;'}</div>
+      <div class="ar-words">${q.o.map((w, k) => `<button type="button" class="ar-opt book-font" style="${G.order.includes(k) ? 'visibility:hidden;' : ''}" ${G.me && !done ? '' : 'disabled'} onclick="arenaWord(${k})">${esc(w)}</button>`).join('')}</div>
+      ${G.me && !done && G.order.length ? '<button type="button" class="ar-ghost" onclick="arenaBack()">↩️ تراجع عن آخر كلمة</button>' : ''}`;
+  }
+
+  function who(i) {
+    const el = box().querySelector('.ar-who');
+    if (!el) return;
+    const html = players().map(id => `<span class="${(G.live.r[id] || {})['q' + i] ? 'did' : ''}">${AV[G.live.p[id].a] || ''} ${esc(nameOf(id))}${(G.live.r[id] || {})['q' + i] ? ' ✓' : ''}</span>`).join('') + (G.net === false ? '<div style="color:#ffd1a8; margin-top:6px;">الاتصال ضعيف...</div>' : '');
+    if (el.innerHTML !== html && el._h !== html) { el._h = html; el.innerHTML = html; }
+  }
+
+  const exitCall = () => G.host ? 'arenaLeave()' : 'arenaClose()';
+  const title = () => `${(KINDS[G.head.kind] || { icon: '🎲' }).icon} ${(KINDS[G.head.kind] || { name: 'منوّعة' }).name}`;
+
+  function drawLobby() {
+    const g = G, inn = players();
+    paint(`<div class="ar">
+      ${topBar(title(), exitCall())}
+      <div class="ar-box" style="text-align:center;"><h4>${g.host ? `دخل ${inn.length} من ${g.head.to.length}` : 'بانتظار اكتمال المتسابقين'}</h4>
+        ${g.head.to.map(id => `<div class="ar-seat ${g.live.p[id] ? 'in' : 'out'}"><i>${g.live.p[id] ? AV[g.live.p[id].a] : '👤'}</i><strong>${esc(nameOf(id))}</strong>${g.live.p[id] && soundsOf(g.qs).length && !g.live.p[id].ok ? '<br><small>⏳ يجهز الصوت</small>' : ''}</div>`).join('')}</div>
+      ${g.me ? `<div class="ar-box" style="text-align:center;"><h4>اختر رفيقك في السباق</h4>${AV.map((x, i) => { const taken = Object.keys(g.live.p).some(id => id !== g.me && g.live.p[id].a === i); return `<button type="button" class="ar-av ${(g.live.p[g.me] || {}).a === i ? 'on' : ''}" ${taken ? 'disabled style="opacity:.25;"' : ''} onclick="arenaAvatar(${i})">${x}</button>`; }).join('')}</div>
+        <p style="text-align:center; font-size:17px;">يبدأ المعيّد السباق بعد قليل..</p>` : ''}
+      ${g.host ? `<p style="text-align:center; line-height:1.8;">يظهر لهم مربع «لعبة» مكان «درسي» في صفحتهم الرئيسية. ابدأ حين يدخل من تريد${soundsOf(g.qs).length ? '، وتختفي عنهم «يجهز الصوت»' : ''}.</p>
+        <button type="button" class="ar-go" ${inn.length ? '' : 'disabled'} onclick="arenaStart()">🏁 ابدأ السباق</button>
+        <button type="button" class="ar-ghost" onclick="arenaStop()">إلغاء اللعبة وإخفاؤها عنهم</button>` : ''}
+    </div>`);
+  }
+
+  window.arenaStart = async function () {
+    const g = G, startAt = Math.round(now() + 6500), h = { ...g.head, st: 'run', startAt, endAt: startAt + g.head.n * (g.head.sec * 1000 + REV) };
+    try { await put('head', h); } catch (e) { return showToast('تعذّر البدء، تأكد من اتصال الإنترنت.'); }
+    if (G === g) { g.head = h; step(); }
+  };
+
+  function drawCount() {
+    paint(`<div class="ar">${topBar(title(), exitCall())}<div class="ar-count"></div></div>`);
+  }
+
+  const ASK = { half: 'ما تتمة البيت؟', word: 'ما الكلمة المفقودة؟', next: 'ما البيت الذي بعده؟', order: 'رتّب الكلمات', ask: 'اختر الجواب الصحيح', num: 'كم رقم هذا البيت؟', poem: 'من أي متن هذا البيت؟', after: 'اسمع البيت، ثم اختر الذي بعده' };
+
+  function drawAsk(p) {
+    const q = G.qs[p.i], mine = (G.live.r[G.me] || {})['q' + p.i];
+    paint(`<div class="ar">
+      ${topBar(`السؤال ${p.i + 1} من ${G.head.n}`, exitCall())}
+      <div class="ar-time"><i></i></div>
+      <p class="ar-ask">${ASK[q.k]}</p>
+      ${q.q ? `<div class="ar-q book-font">${esc(q.q).replace(' ... ', '<br>')}</div>` : ''}
+      ${q.snd ? '<button type="button" class="ar-hear" data-hear="-1" onclick="arenaHear(-1)">🔊 اسمع البيت</button>' : ''}
+      ${q.k === 'order' ? '<div class="ar-build"></div>' : q.o.map((x, i) => `${q.os ? `<div class="ar-pick"><button type="button" class="ar-mini" data-hear="${i}" onclick="arenaHear(${i})">🔊 اسمع</button>` : ''}<button type="button" class="ar-opt book-font ${mine ? (mine.c === i ? 'me' : 'no') : ''}" ${G.me && !mine ? '' : 'disabled'} onclick="arenaPick(${i})">${esc(x)}</button>${q.os ? '</div>' : ''}`).join('')}
+      <div class="ar-who"></div>
+    </div>`);
+    if (q.k === 'order') words(q, p.i);
+    beep([[587, 0, 0.12], [784, 0.12, 0.2]]);
+    const g = G;
+    if (q.snd && !mine && (g.me || g.demo) && g.snd[q.snd.id]) setTimeout(() => { if (G === g && g.shown === 'ask' + p.i && !(g.live.r[g.me] || {})['q' + p.i]) hear(q.snd, -1); }, 450);
+  }
+
+  function drawShow(p) {
+    const q = G.qs[p.i], mine = (G.live.r[G.me] || {})['q' + p.i], ok = mine && mine.c === q.a, most = G.head.n * 200;
+    quiet();
+    const lanes = players(), at = s => `calc(${Math.min(1, s / most)} * (100% - 66px))`, gain = points(G.me, p.i).sum - (p.i ? points(G.me, p.i - 1).sum : 0);
+    paint(`<div class="ar">
+      ${topBar(`السؤال ${p.i + 1} من ${G.head.n}`, exitCall())}
+      ${G.me ? `<div class="ar-res" style="color:${ok ? '#8ff0b5' : '#ffd1a8'};">${ok ? `أحسنت ✓ +${gain}` : mine ? 'حاول في التالي' : 'انتهى الوقت'}</div>` : ''}
+      <div class="ar-q book-font" style="font-size:22px;">${esc(q.full).replace(' ... ', '<br>')}</div>
+      ${lanes.map(id => `<div class="ar-lane ${id === G.me ? 'mine' : ''}"><b>${esc(nameOf(id))}</b><i data-id="${id}" style="right:${at(p.i ? points(id, p.i - 1).sum : 0)};">${AV[G.live.p[id].a] || '🐎'}</i><em></em></div>`).join('')}
+    </div>`);
+    if (G.me) beep(ok ? [[659, 0, 0.14], [784, 0.12, 0.14], [1047, 0.24, 0.3]] : [[330, 0, 0.2], [262, 0.18, 0.3]], 0.17);
+    const g = G;
+    setTimeout(() => { // by then the other answers have arrived
+      if (G !== g || g.shown !== 'show' + p.i) return;
+      box().querySelectorAll('.ar-lane').forEach(l => { const el = l.querySelector('i'), s = points(el.dataset.id, p.i).sum; if (el.style.right !== at(s)) el.classList.add('run'); el.style.right = at(s); l.querySelector('em').textContent = s; });
+    }, 1300);
+  }
+
+  function hush() { if (G && G.run && G.run.out) try { G.run.out.gain.setTargetAtTime(0, chime.ctx.currentTime, 0.1); } catch (e) {} }
+
+  function drawEnd() {
+    const g = G, first = !g.cheered, list = players().map(id => ({ id, ...points(id, g.head.n - 1) })).sort((a, b) => b.sum - a.sum), w = SKIES.desert || SKIES[Object.keys(SKIES)[0]];
+    list.forEach((x, i) => { x.r = i && list[i - 1].sum === x.sum ? list[i - 1].r : i + 1; });
+    const win = list.filter(x => x.r === 1 && x.sum), wrong = id => g.qs.filter((q, i) => { const r = (g.live.r[id] || {})['q' + i]; return !r || r.c !== q.a; }).map(q => esc(q.tag));
+    const old = box() && box().querySelector('.sky-fire');
+    paint(`<div class="scenery">${skyLand('desert')}</div><canvas class="sky-fire"></canvas><div class="ar">
+      ${topBar('النتيجة', exitCall())}
+      ${win.length ? `<div style="text-align:center; margin:10px 0 18px;"><div style="font-size:64px;">${win.map(x => AV[g.live.p[x.id].a]).join('')}</div><div class="book-font" style="font-size:30px; font-weight:700; color:#ffe49a;">${win.length > 1 ? 'الفائزون' : 'الفائز'}: ${win.map(x => esc(nameOf(x.id))).join(' و')}</div></div>` : ''}
+      ${list.map(x => `<div class="ar-row ${x.r === 1 && x.sum ? 'first' : ''}"><span>${['🥇', '🥈', '🥉'][x.r - 1] || x.r} ${AV[g.live.p[x.id].a]} ${esc(nameOf(x.id))}</span><span>${x.sum} <small>(${x.ok}/${g.head.n})</small></span></div>`).join('')}
+      <p style="text-align:center; font-size:18px; margin:14px 0;">بارك الله فيكم جميعاً، وزادكم حفظاً وإتقاناً.</p>
+      ${g.host ? `<div class="ar-box"><h4>ما يحتاج إلى مراجعة (يظهر لك وحدك)</h4>${list.map(x => `<p style="margin:0 0 6px; line-height:1.8;"><strong>${esc(nameOf(x.id))}:</strong> ${wrong(x.id).join('، ') || 'لم يخطئ ✓'}</p>`).join('')}</div>
+        <button type="button" class="ar-go" onclick="arenaAgain()">🔁 جولة أخرى</button>
+        <button type="button" class="ar-ghost" onclick="arenaStop()">إنهاء وإخفاء اللعبة عنهم</button>` : `<button type="button" class="ar-go" onclick="${g.demo ? 'arenaHost()' : 'arenaClose()'}">${g.demo ? '✓ انتهت التجربة' : 'الحمد لله'}</button>`}
+    </div>`, 'fin');
+    box().style.setProperty('--sky', w.sky);
+    if (!list.length) return;
+    try {
+      const c = rankParty(state.ranks[Math.min(2, state.ranks.length - 1)].key), run = g.run || (g.run = { out: null });
+      if (first) run.sound = skySound(run, c);
+      g.cheered = true;
+      const cv = box().querySelector('.sky-fire');
+      skyShow(box(), w, c, run, () => G === g && cv.isConnected);
+    } catch (e) {}
+  }
+
+  window.arenaAgain = function () { hush(); quiet(); clearInterval(G && G.timer); G = null; if (!setup) setup = blank(); drawSetup(); };
+
+  window.arenaStop = async function () {
+    try { await put('', null, 'DELETE'); } catch (e) { return showToast('تعذّر الإنهاء، تأكد من اتصال الإنترنت.'); }
+    arenaClose();
+    showToast('أُخفيت اللعبة عن الطلاب.');
+  };
+
+  window.arenaLeave = function () { // the teacher leaves the screen, the game goes on
+    arenaClose();
+    showToast('اللعبة مستمرة عند الطلاب. افتح «مسابقة» لتعود إليها أو تنهيها.');
+  };
+
+  window.arenaClose = function () {
+    const g = G;
+    hush();
+    quiet();
+    if (g) {
+      clearInterval(g.timer);
+      Object.keys(g.snd).forEach(id => { try { g.snd[id].destroy(); } catch (e) {} });
+      if (g.me && !g.demo && g.head.st === 'lobby') fetch(url('live/p/' + g.me), { method: 'DELETE' }).catch(() => {});
+    }
+    G = null;
+    arenaOn = false;
+    const el = box();
+    if (el) el.remove();
+    if (session && session.role === 'student') pullGame();
+  };
+
+  function bots(p) {
+    const q = G.qs[p.i];
+    ['b1', 'b2'].forEach((id, k) => {
+      const r = G.live.r[id] = G.live.r[id] || {}, key = 'q' + p.i;
+      if (r[key]) return;
+      const plan = G['plan' + id + p.i] = G['plan' + id + p.i] || 2500 + Math.random() * G.head.sec * 500;
+      if (now() - p.at > plan) r[key] = { c: Math.random() < 0.65 - k * 0.15 ? q.a : -1, ms: plan };
+    });
+  }
+})();
