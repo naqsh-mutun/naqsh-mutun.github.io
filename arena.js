@@ -5,9 +5,9 @@
 (function () {
   const REV = 6500;
   // What a student may choose to stand for him. No living creatures, by the teacher's condition
-  const SIGNS = ['⭐', '🌙', '☀️', '⚡', '🔥', '🌊', '🏔️', '🌈', '💎', '👑', '🛡️', '🏆', '🔑', '🧭', '📖', '🖋️', '🚀', '✈️', '🚁', '🏎️', '🚂', '⛵', '🏰', '🏹', '⚽', '🏀', '🎯', '🎈', '⏳', '🔔', '💡', '⚓'];
-  // people, faces, hands, animals, insects, plants, and what is drawn like them
-  const ALIVE = /[\u{1F400}-\u{1F43F}\u{1F980}-\u{1F9AE}\u{1F9A0}\u{1FAB0}-\u{1FAB9}\u{1FABB}-\u{1FAC5}\u{1FACE}\u{1FACF}\u{1FADC}\u{1FADF}-\u{1FAF8}\u{1F54A}\u{1F577}\u{1F331}-\u{1F344}\u{1F490}\u{1F600}-\u{1F64F}\u{1F90C}-\u{1F93E}\u{1F970}-\u{1F97A}\u{1F9B4}-\u{1F9BF}\u{1F9B0}-\u{1F9B3}\u{1F9CC}-\u{1F9DF}\u{1F9E0}\u{1F9F8}\u{1F440}-\u{1F450}\u{1F463}-\u{1F487}\u{1F4AA}\u{1F47B}\u{1F916}\u{1F383}\u{1F385}\u{1F3C2}-\u{1F3C4}\u{1F3C7}\u{1F3CA}-\u{1F3CC}\u{1F574}\u{1F575}\u{1F57A}\u{1F590}\u{1F595}\u{1F596}\u{1F5E3}\u{1F6A3}\u{1F6B4}-\u{1F6B6}\u{1F6C0}\u{1F6CC}\u{1F31A}-\u{1F31E}\u{1F3FB}-\u{1F3FF}\u{26C4}\u{2603}\u{26F9}\u{26F7}\u{2639}\u{263A}\u{2620}\u{261D}\u{270A}-\u{270D}\u{2618}\u{1F38D}\u{1F38E}\u{1F384}\u{1F38B}]/u;
+  const SIGNS = ['⭐', '🌙', '☀️', '⚡', '🔥', '🌊', '🏔️', '🌈', '💎', '👑', '🛡️', '🏆', '🔑', '🧭', '📖', '🖋️', '🚀', '✈️', '🚁', '🏎️', '🚂', '⛵', '🏰', '🏹', '⚽', '🏀', '🎯', '🎈', '⏳', '🔔', '💡', '⚓', '🌴', '🌹', '🌻', '🌵'];
+  // people, faces, hands, animals, insects, and what is drawn like them; plants are allowed
+  const ALIVE = /[\u{1F400}-\u{1F43F}\u{1F980}-\u{1F9AE}\u{1F9A0}\u{1FAB0}-\u{1FAB3}\u{1FABC}-\u{1FAC5}\u{1FACE}\u{1FACF}\u{1FAE0}-\u{1FAF8}\u{1F54A}\u{1F577}\u{1F600}-\u{1F64F}\u{1F90C}-\u{1F93E}\u{1F970}-\u{1F97A}\u{1F9B4}-\u{1F9BF}\u{1F9B0}-\u{1F9B3}\u{1F9CC}-\u{1F9DF}\u{1F9E0}\u{1F9F8}\u{1F440}-\u{1F450}\u{1F463}-\u{1F487}\u{1F4AA}\u{1F47B}\u{1F916}\u{1F383}\u{1F385}\u{1F3C2}-\u{1F3C4}\u{1F3C7}\u{1F3CA}-\u{1F3CC}\u{1F574}\u{1F575}\u{1F57A}\u{1F590}\u{1F595}\u{1F596}\u{1F5E3}\u{1F6A3}\u{1F6B4}-\u{1F6B6}\u{1F6C0}\u{1F6CC}\u{1F31A}-\u{1F31E}\u{1F3FB}-\u{1F3FF}\u{26C4}\u{2603}\u{26F9}\u{26F7}\u{2639}\u{263A}\u{2620}\u{261D}\u{270A}-\u{270D}\u{1F38E}]/u;
   const plain = x => String(x).replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه').toLowerCase();
   const CREATURES = new Set(plain(`أسد أسود ليث ليوث سباع شبل أشبال ضرغام غضنفر هزبر قسورة نمر نمور فهد فهود ذئب ذئاب ذيب ذيابة ضبع ضباع ثعلب ثعالب حصين دب دببة باندا قرد قرود غوريلا شمبانزي فيل فيلة زرافة وحيدالقرن
     صقر صقور نسر نسور عقاب عقبان شاهين باز بازي طير طيور طائر عصفور عصافير حمامة حمام بلبل ببغاء غراب بومة بوم هدهد نعامة نعام طاووس بطة بط وزة إوزة ديك دجاجة دجاج كتكوت بطريق نورس لقلق حبارى خفاش
@@ -15,7 +15,6 @@
     ثعبان ثعابين حية أفعى كوبرا أناكوندا تمساح تماسيح سحلية ضب ورل حرباء سلحفاة ضفدع ضفدعة سمك سمكة أسماك قرش حوت حيتان دلفين دلافين فقمة أخطبوط حبار سلطعون روبيان نجمالبحر
     نحلة نحل نملة نمل فراشة فراش عنكبوت عقرب عقارب جرادة جراد ذبابة ذباب بعوضة بعوض خنفساء صرصور دودة دود حشرة حشرات يعسوب دبور
     ديناصور ديناصورات تنين عنقاء وحش وحوش غول زومبي شبح جني جن عفريت شيطان مارد حيوان حيوانات إنسان بشر رجل امرأة ولد بنت طفل
-    شجرة شجر نخلة نخل نخيل وردة زهرة زهور نبتة نبات صبار
     lion tiger wolf eagle falcon hawk horse camel cat dog fox bear shark whale dolphin dragon dinosaur snake monkey bird fish panda rabbit monster zombie`).split(/\s+/).filter(Boolean));
 
   function living(x) { // is there a living creature in this?
