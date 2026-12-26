@@ -491,12 +491,12 @@
       if (bar) { bar.firstChild.style.width = Math.max(0, Math.min(100, p.left / total * 100)) + '%'; bar.classList.toggle('hot', p.left < 5000); }
       if (g.demo) bots(p);
       who(p.i);
-      if (g.host && p.left > 2600 && !g.cut['q' + p.i]) { // everyone has answered: no need to wait
+      if ((g.host || g.demo) && p.left > 2600 && !g.cut['q' + p.i]) { // everyone has fixed his answer: no need to wait
         const all = players();
-        if (all.length && all.every(id => (g.live.r[id] || {})['q' + p.i])) {
+        if (all.length && all.every(id => ((g.live.r[id] || {})['q' + p.i] || {}).f)) {
           const v = Math.round(p.left - 1600);
           g.cut['q' + p.i] = 1;
-          put('live/s/q' + p.i, v).then(() => { g.live.s['q' + p.i] = v; }).catch(() => { delete g.cut['q' + p.i]; });
+          (g.demo ? Promise.resolve() : put('live/s/q' + p.i, v)).then(() => { g.live.s['q' + p.i] = v; }).catch(() => { delete g.cut['q' + p.i]; });
         }
       }
     }
@@ -546,40 +546,60 @@
     Object.keys(g.mine).forEach(q => {
       const x = g.mine[q];
       if (x.sent || x.going || Date.now() - (x.tried || 0) < 1000) return;
+      const v = x.v; // he may change it while this one is on its way
       x.going = true;
       x.tried = Date.now();
-      put('live/r/' + g.me + '/' + q, x.v).then(() => { x.sent = true; }).catch(() => {}).then(() => { x.going = false; });
+      put('live/r/' + g.me + '/' + q, v).then(() => { if (x.v === v) x.sent = true; else x.tried = 0; }).catch(() => {}).then(() => { x.going = false; });
     });
   }
 
-  function answer(c) {
-    const p = phase(), q = 'q' + p.i;
-    if (p.ph !== 'ask' || !G.me || (G.live.r[G.me] || {})[q]) return false;
-    const v = { c, ms: Math.max(0, Math.round(now() - p.at)) };
+  const mineNow = i => (G.live.r[G.me] || {})['q' + i];
+
+  // Until the time is over the answer can be changed; the points follow the moment of the last change
+  function answer(c, fix) {
+    const p = phase(), q = 'q' + p.i, was = mineNow(p.i);
+    if (p.ph !== 'ask' || !G.me || (was && was.f)) return false;
+    const v = fix ? { ...was, f: 1 } : { c, ms: Math.max(0, Math.round(now() - p.at)) };
     G.live.r[G.me] = { ...(G.live.r[G.me] || {}), [q]: v };
-    G.mine[q] = { v };
-    beep([[660, 0, 0.12]]);
+    const x = G.mine[q] = G.mine[q] || {};
+    x.v = v; x.sent = false; x.tried = 0;
+    beep(fix ? [[660, 0, 0.1], [880, 0.09, 0.16]] : [[660, 0, 0.12]]);
     resend();
+    marks(p.i);
     return true;
   }
 
+  // The chosen answer, and the button that fixes it
+  function marks(i) {
+    const el = box().querySelector('.ar-fix'), m = mineNow(i), has = !!m && m.c !== '', q = G.qs[i];
+    if (q.k !== 'order') box().querySelectorAll('.ar-opt').forEach((b, k) => {
+      b.disabled = !G.me || !!(m && m.f);
+      b.className = 'ar-opt book-font' + (has && m.c === k ? ' me' : m && m.f ? ' no' : '');
+      b.setAttribute('aria-pressed', String(has && m.c === k));
+    });
+    if (el) el.innerHTML = !G.me || !has ? '' : m.f ? '<p class="ar-ask" style="margin-top:4px;">✓ ثبّتَّ جوابك</p>'
+      : '<p class="ar-ask" style="margin:4px 0 8px;">يمكنك تغيير جوابك ما دام الوقت باقياً</p><button type="button" class="ar-ghost" style="margin-top:0;" onclick="arenaFix()">✓ ثبّت جوابي</button>';
+  }
+
   window.arenaPick = function (c) {
-    if (!answer(c)) return;
-    quiet();
-    box().querySelectorAll('.ar-opt').forEach((b, i) => { b.disabled = true; b.classList.add(i === c ? 'me' : 'no'); });
+    const p = phase(), m = p.ph === 'ask' && mineNow(p.i);
+    if (m && m.c === c) return;
+    if (answer(c)) quiet();
   };
+
+  window.arenaFix = function () { const p = phase(), m = p.ph === 'ask' && mineNow(p.i); if (m && m.c !== '') { answer(null, true); quiet(); if (G.qs[p.i].k === 'order') words(G.qs[p.i], p.i); } };
 
   window.arenaWord = function (i) {
     const p = phase(), q = G.qs[p.i];
-    if (p.ph !== 'ask' || !G.me || G.order.includes(i) || (G.live.r[G.me] || {})['q' + p.i]) return;
+    if (p.ph !== 'ask' || !G.me || G.order.includes(i) || (mineNow(p.i) || {}).f) return;
     G.order.push(i);
     if (G.order.length === q.o.length) answer(G.order.map(k => q.o[k]).join(' '));
     words(q, p.i);
   };
-  window.arenaBack = function () { const p = phase(); if (p.ph !== 'ask') return; G.order.pop(); words(G.qs[p.i], p.i); };
+  window.arenaBack = function () { const p = phase(), m = p.ph === 'ask' && mineNow(p.i); if (p.ph !== 'ask' || (m && m.f)) return; G.order.pop(); if (m && m.c !== '') answer(''); words(G.qs[p.i], p.i); };
 
   function words(q, i) {
-    const el = box().querySelector('.ar-build'), done = !!(G.live.r[G.me] || {})['q' + i];
+    const el = box().querySelector('.ar-build'), done = !!(mineNow(i) || {}).f;
     if (!el) return;
     el.innerHTML = `<div class="ar-line book-font">${G.order.map(k => esc(q.o[k])).join(' ') || '&nbsp;'}</div>
       <div class="ar-words">${q.o.map((w, k) => `<button type="button" class="ar-opt book-font" style="${G.order.includes(k) ? 'visibility:hidden;' : ''}" ${G.me && !done ? '' : 'disabled'} onclick="arenaWord(${k})">${esc(w)}</button>`).join('')}</div>
@@ -589,7 +609,8 @@
   function who(i) {
     const el = box().querySelector('.ar-who');
     if (!el) return;
-    const html = players().map(id => `<span class="${(G.live.r[id] || {})['q' + i] ? 'did' : ''}">${AV[G.live.p[id].a] || ''} ${esc(nameOf(id))}${(G.live.r[id] || {})['q' + i] ? ' ✓' : ''}</span>`).join('') + (G.net === false ? '<div style="color:#ffd1a8; margin-top:6px;">الاتصال ضعيف...</div>' : '');
+    const did = id => { const x = (G.live.r[id] || {})['q' + i]; return !!x && x.c !== ''; };
+    const html = players().map(id => `<span class="${did(id) ? 'did' : ''}">${AV[G.live.p[id].a] || ''} ${esc(nameOf(id))}${did(id) ? ' ✓' : ''}</span>`).join('') + (G.net === false ? '<div style="color:#ffd1a8; margin-top:6px;">الاتصال ضعيف...</div>' : '');
     if (el.innerHTML !== html && el._h !== html) { el._h = html; el.innerHTML = html; }
   }
 
@@ -630,22 +651,24 @@
       <p class="ar-ask">${ASK[q.k]}</p>
       ${q.q ? `<div class="ar-q book-font">${esc(q.q).replace(' ... ', '<br>')}</div>` : ''}
       ${q.snd ? '<button type="button" class="ar-hear" data-hear="-1" onclick="arenaHear(-1)">🔊 اسمع البيت</button>' : ''}
-      ${q.k === 'order' ? '<div class="ar-build"></div>' : q.o.map((x, i) => `${q.os ? `<div class="ar-pick"><button type="button" class="ar-mini" data-hear="${i}" onclick="arenaHear(${i})">🔊 اسمع</button>` : ''}<button type="button" class="ar-opt book-font ${mine ? (mine.c === i ? 'me' : 'no') : ''}" ${G.me && !mine ? '' : 'disabled'} onclick="arenaPick(${i})">${esc(x)}</button>${q.os ? '</div>' : ''}`).join('')}
+      ${q.k === 'order' ? '<div class="ar-build"></div>' : q.o.map((x, i) => `${q.os ? `<div class="ar-pick"><button type="button" class="ar-mini" data-hear="${i}" onclick="arenaHear(${i})">🔊 اسمع</button>` : ''}<button type="button" class="ar-opt book-font" ${G.me ? '' : 'disabled'} onclick="arenaPick(${i})">${esc(x)}</button>${q.os ? '</div>' : ''}`).join('')}
+      <div class="ar-fix"></div>
       <div class="ar-who"></div>
     </div>`);
-    if (q.k === 'order') words(q, p.i);
+    if (q.k === 'order') { if (mine && mine.c && !G.order.length) { const used = []; mine.c.split(' ').forEach(w => { const k = q.o.findIndex((x, j) => x === w && !used.includes(j)); if (k >= 0) used.push(k); }); G.order = used; } words(q, p.i); }
+    marks(p.i);
     beep([[587, 0, 0.12], [784, 0.12, 0.2]]);
     const g = G;
     if (q.snd && !mine && (g.me || g.demo) && g.snd[q.snd.id]) setTimeout(() => { if (G === g && g.shown === 'ask' + p.i && !(g.live.r[g.me] || {})['q' + p.i]) hear(q.snd, -1); }, 450);
   }
 
   function drawShow(p) {
-    const q = G.qs[p.i], mine = (G.live.r[G.me] || {})['q' + p.i], ok = mine && mine.c === q.a, most = G.head.n * 200;
+    const q = G.qs[p.i], mine = (G.live.r[G.me] || {})['q' + p.i], ok = !!mine && mine.c === q.a, most = G.head.n * 200;
     quiet();
     const lanes = players(), at = s => `calc(${Math.min(1, s / most)} * (100% - 66px))`, gain = points(G.me, p.i).sum - (p.i ? points(G.me, p.i - 1).sum : 0);
     paint(`<div class="ar">
       ${topBar(`السؤال ${p.i + 1} من ${G.head.n}`, exitCall())}
-      ${G.me ? `<div class="ar-res" style="color:${ok ? '#8ff0b5' : '#ffd1a8'};">${ok ? `أحسنت ✓ +${gain}` : mine ? 'حاول في التالي' : 'انتهى الوقت'}</div>` : ''}
+      ${G.me ? `<div class="ar-res" style="color:${ok ? '#8ff0b5' : '#ffd1a8'};">${ok ? `أحسنت ✓ +${gain}` : mine && mine.c !== '' ? 'حاول في التالي' : 'انتهى الوقت'}</div>` : ''}
       <div class="ar-q book-font" style="font-size:22px;">${esc(q.full).replace(' ... ', '<br>')}</div>
       ${lanes.map(id => `<div class="ar-lane ${id === G.me ? 'mine' : ''}"><b>${esc(nameOf(id))}</b><i data-id="${id}" style="right:${at(p.i ? points(id, p.i - 1).sum : 0)};">${AV[G.live.p[id].a] || '🐎'}</i><em></em></div>`).join('')}
     </div>`);
@@ -719,7 +742,7 @@
       const r = G.live.r[id] = G.live.r[id] || {}, key = 'q' + p.i;
       if (r[key]) return;
       const plan = G['plan' + id + p.i] = G['plan' + id + p.i] || 2500 + Math.random() * G.head.sec * 500;
-      if (now() - p.at > plan) r[key] = { c: Math.random() < 0.65 - k * 0.15 ? q.a : -1, ms: plan };
+      if (now() - p.at > plan) r[key] = { c: Math.random() < 0.65 - k * 0.15 ? q.a : -1, ms: plan, f: 1 };
     });
   }
 })();
