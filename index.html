@@ -3982,7 +3982,7 @@
       stopVersePlayer();
       stopSend();
       sched = { stu: new Set(stuId ? [stuId] : []), rows: [], notify: true, touched: false, busy: false };
-      if (stuId) schedFill(3);
+      if (stuId) schedFill(1);
       openModal(`
         <div class="modal-head">
           <h3 class="sec-title" style="margin:0;">🗓️ جدولة الأوراد القادمة</h3>
@@ -3994,7 +3994,7 @@
 
     function schedStudent(id) {
       if (sched.stu.has(id)) sched.stu.delete(id); else sched.stu.add(id);
-      if (!sched.touched) schedFill(Math.max(3, sched.rows.length));
+      if (!sched.touched) schedFill(1);
       renderSchedule();
     }
 
