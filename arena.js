@@ -3,7 +3,25 @@
    Data: <class>/game = { head, qs, live:{ p:{stu:{a}}, r:{stu:{q0:{c,ms}}}, s:{q0:ms} } }. It never touches stars, riyals or lessons.
    All phones follow one timetable counted from head.startAt (server time), so nobody has to lead the others. */
 (function () {
-  const REV = 6500, AV = ['🐎', '🦅', '🐪', '🦁', '🐆', '🦌', '🐺', '🦉', '🐬', '🦈'];
+  const REV = 6500;
+  // What a student may choose to stand for him. No living creatures, by the teacher's condition
+  const SIGNS = ['⭐', '🌙', '☀️', '⚡', '🔥', '🌊', '🏔️', '🌈', '💎', '👑', '🛡️', '🏆', '🔑', '🧭', '📖', '🖋️', '🚀', '✈️', '🚁', '🏎️', '🚂', '⛵', '🏰', '🏹', '⚽', '🏀', '🎯', '🎈', '⏳', '🔔', '💡', '⚓'];
+  // people, faces, hands, animals, insects, plants, and what is drawn like them
+  const ALIVE = /[\u{1F400}-\u{1F43F}\u{1F980}-\u{1F9AE}\u{1F9A0}\u{1FAB0}-\u{1FAB9}\u{1FABB}-\u{1FAC5}\u{1FACE}\u{1FACF}\u{1FADC}\u{1FADF}-\u{1FAF8}\u{1F54A}\u{1F577}\u{1F331}-\u{1F344}\u{1F490}\u{1F600}-\u{1F64F}\u{1F90C}-\u{1F93E}\u{1F970}-\u{1F97A}\u{1F9B4}-\u{1F9BF}\u{1F9B0}-\u{1F9B3}\u{1F9CC}-\u{1F9DF}\u{1F9E0}\u{1F9F8}\u{1F440}-\u{1F450}\u{1F463}-\u{1F487}\u{1F4AA}\u{1F47B}\u{1F916}\u{1F383}\u{1F385}\u{1F3C2}-\u{1F3C4}\u{1F3C7}\u{1F3CA}-\u{1F3CC}\u{1F574}\u{1F575}\u{1F57A}\u{1F590}\u{1F595}\u{1F596}\u{1F5E3}\u{1F6A3}\u{1F6B4}-\u{1F6B6}\u{1F6C0}\u{1F6CC}\u{1F31A}-\u{1F31E}\u{1F3FB}-\u{1F3FF}\u{26C4}\u{2603}\u{26F9}\u{26F7}\u{2639}\u{263A}\u{2620}\u{261D}\u{270A}-\u{270D}\u{2618}\u{1F38D}\u{1F38E}\u{1F384}\u{1F38B}]/u;
+  const plain = x => String(x).replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/[ىئ]/g, 'ي').replace(/ؤ/g, 'و').replace(/ة/g, 'ه').toLowerCase();
+  const CREATURES = new Set(plain(`أسد أسود ليث ليوث سباع شبل أشبال ضرغام غضنفر هزبر قسورة نمر نمور فهد فهود ذئب ذئاب ذيب ذيابة ضبع ضباع ثعلب ثعالب حصين دب دببة باندا قرد قرود غوريلا شمبانزي فيل فيلة زرافة وحيدالقرن
+    صقر صقور نسر نسور عقاب عقبان شاهين باز بازي طير طيور طائر عصفور عصافير حمامة حمام بلبل ببغاء غراب بومة بوم هدهد نعامة نعام طاووس بطة بط وزة إوزة ديك دجاجة دجاج كتكوت بطريق نورس لقلق حبارى خفاش
+    حصان أحصنة خيل خيول فرس مهر جمل جمال ناقة نوق بعير إبل حاشي غزال غزلان ظبي وعل أيل قط قطة قطط هر هرة قطو كلب كلاب جرو أرنب أرانب فأر فأرة جربوع هامستر سنجاب قنفذ خروف خرفان نعجة غنم ماعز معزة تيس بقرة بقر ثور ثيران عجل حمار حمير بغل كنغر
+    ثعبان ثعابين حية أفعى كوبرا أناكوندا تمساح تماسيح سحلية ضب ورل حرباء سلحفاة ضفدع ضفدعة سمك سمكة أسماك قرش حوت حيتان دلفين دلافين فقمة أخطبوط حبار سلطعون روبيان نجمالبحر
+    نحلة نحل نملة نمل فراشة فراش عنكبوت عقرب عقارب جرادة جراد ذبابة ذباب بعوضة بعوض خنفساء صرصور دودة دود حشرة حشرات يعسوب دبور
+    ديناصور ديناصورات تنين عنقاء وحش وحوش غول زومبي شبح جني جن عفريت شيطان مارد حيوان حيوانات إنسان بشر رجل امرأة ولد بنت طفل
+    شجرة شجر نخلة نخل نخيل وردة زهرة زهور نبتة نبات صبار
+    lion tiger wolf eagle falcon hawk horse camel cat dog fox bear shark whale dolphin dragon dinosaur snake monkey bird fish panda rabbit monster zombie`).split(/\s+/).filter(Boolean));
+
+  function living(x) { // is there a living creature in this?
+    if (ALIVE.test(x)) return true;
+    return plain(x).split(/[^\u0621-\u064Aa-z]+/).some(w => w && [w, w.replace(/^(وال|بال|ال|يا)/, ''), w.replace(/^(وال|بال|ال)/, '').replace(/(ي|نا|كم|هم)$/, '')].some(y => CREATURES.has(y)));
+  }
   const KINDS = {
     after: { v: 1, icon: '⛓️', name: 'ما البيت التالي؟', desc: 'يسمع بيتاً، ثم يختار بالسماع البيت الذي بعده.' },
     num: { v: 1, icon: '🔢', name: 'كم رقم البيت؟', desc: 'يسمع بيتاً، ويختار رقمه في المتن.' },
@@ -64,9 +82,8 @@
   #arena .ar-lane { position: relative; height: 58px; margin-bottom: 8px; border-radius: 14px; background: linear-gradient(180deg, #d8b476, #c39a58); border: 1px solid rgba(0,0,0,.25); overflow: hidden; }
   #arena .ar-lane:after { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 12px; background: repeating-linear-gradient(0deg, #fff 0 8px, #222 8px 16px); }
   #arena .ar-lane.mine { box-shadow: 0 0 0 3px #f7d77f; }
-  #arena .ar-lane b { position: absolute; right: 12px; bottom: 2px; font-size: 14px; color: #3a2b0c; z-index: 2; }
-  #arena .ar-lane em { position: absolute; left: 20px; bottom: 2px; font-size: 14px; font-style: normal; font-weight: 800; color: #3a2b0c; z-index: 2; }
-  #arena .ar-lane i { position: absolute; top: 1px; right: 0; font-size: 34px; line-height: 40px; font-style: normal; transition: right 1.6s cubic-bezier(.3,.1,.2,1); }
+  #arena .ar-lane em { position: absolute; left: 20px; bottom: 1px; font-size: 13px; font-style: normal; font-weight: 800; color: #3a2b0c; z-index: 2; }
+  #arena .ar-lane i { position: absolute; z-index: 3; top: 8px; right: 0; width: 118px; box-sizing: border-box; height: 40px; line-height: 38px; padding: 0 8px; border-radius: 22px; border: 1.5px solid #f7d77f; background: #14503d; color: #fff; text-align: center; font-size: 16px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-style: normal; transition: right 1.6s cubic-bezier(.3,.1,.2,1); }
   #arena .ar-lane i.run { animation: arRun .28s ease-in-out 6 alternate; }
   @keyframes arRun { from { transform: translateY(0) rotate(0); } to { transform: translateY(-5px) rotate(4deg); } }
   #arena .ar-res { text-align: center; font-size: 22px; font-weight: 800; margin-bottom: 10px; }
@@ -74,11 +91,14 @@
   #arena .ar-count span { animation: arPop .5s ease-out; }
   @keyframes arPop { from { transform: scale(2.2); opacity: 0; } to { transform: scale(1); opacity: 1; } }
   #arena .ar-seat { display: inline-block; width: 92px; margin: 6px; padding: 9px 4px; text-align: center; border-radius: 16px; background: rgba(255,255,255,.08); vertical-align: top; }
-  #arena .ar-seat i { display: block; font-size: 40px; line-height: 50px; font-style: normal; }
+  #arena .ar-seat i { display: block; font-size: 34px; line-height: 44px; font-style: normal; }
+  #arena .ar-seat strong { overflow-wrap: anywhere; }
   #arena .ar-seat.in { background: rgba(92,196,137,.28); border: 1.5px solid #5cc489; animation: arPop .4s ease-out; }
   #arena .ar-seat.out i { filter: grayscale(1); opacity: .35; }
-  #arena .ar-av { font-size: 32px; background: rgba(255,255,255,.1); border: 2px solid transparent; border-radius: 14px; width: 56px; height: 56px; margin: 4px; padding: 0; }
+  #arena .ar-av { font-size: 30px; line-height: 1; background: rgba(255,255,255,.1); border: 2px solid transparent; border-radius: 14px; width: 54px; height: 54px; margin: 3px; padding: 0; color: #fff; }
   #arena .ar-av.on { border-color: #f7d77f; background: rgba(247,215,127,.25); }
+  #arena input.ar-in { width: 100%; box-sizing: border-box; min-height: 52px; border-radius: 14px; border: 2px solid #d9a02d; background: #fdf6e3; color: #2b1f05; font-size: 19px; padding: 8px 14px; text-align: center; }
+  #arena .ar-me { display: inline-block; max-width: 100%; padding: 10px 24px; border-radius: 30px; background: linear-gradient(180deg, #f7d77f, #d9a02d); color: #2b1f05; font-size: 24px; font-weight: 800; overflow-wrap: anywhere; }
   #arena .ar-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; margin-bottom: 8px; border-radius: 14px; background: rgba(10,25,40,.55); font-size: 18px; font-weight: 700; }
   #arena .ar-row.first { background: linear-gradient(180deg, #f7d77f, #d9a02d); color: #2b1f05; font-size: 22px; }
   #arena.fin { background: var(--sky); }
@@ -96,6 +116,14 @@
   const bare = x => String(x).replace(/[\u064B-\u0652\u0670\u0640،؛؟!.:«»()\[\]]/g, '').trim();
   const box = () => document.getElementById('arena');
   const nameOf = id => (G.names && G.names[id]) || (state.students.find(x => x.id === id) || {}).name || '';
+  const clean = x => String(x || '').replace(/\s+/g, ' ').trim().slice(0, 16);
+
+  function face(id) { // { s: symbol, w: the title he chose }; the teacher may take a title away
+    const p = G.live.p[id] || {}, w = clean(p.w), sg = String(p.s || '').slice(0, 8);
+    return { s: sg && !living(sg) ? sg : '', w: w && !living(w) && !(G.live.x || {})[id] ? w : '' };
+  }
+  const called = id => { const f = face(id); return `${f.s ? f.s + ' ' : ''}${esc(f.w || nameOf(id))}`; };
+  const both = id => { const f = face(id); return called(id) + (f.w && G.host ? ` <small>(${esc(nameOf(id))})</small>` : ''); };
 
   function paint(html, cls) {
     let el = box();
@@ -381,46 +409,128 @@
   window.arenaDemo = async function () {
     const qs = questions({ ...setup, count: Math.min(5, setup.count) });
     if (qs.length < 3) return showToast('لا تكفي الأسئلة لهذه اللعبة.');
-    const g = G = fresh({ head: { ...headOf(qs, 'run'), to: ['me', 'b1', 'b2'] }, qs, live: { p: { me: { a: 0 }, b1: { a: 1 }, b2: { a: 2 } }, r: {}, s: {} } }, false);
-    Object.assign(g, { demo: true, me: 'me', skew: 0, names: { me: 'أنت', b1: 'طالب أول', b2: 'طالب ثانٍ' } });
-    paint(`<div class="ar">${topBar('تجربة', 'arenaClose()')}<p style="text-align:center; padding-top:35vh;">⏳ جارٍ تجهيز الصوت...</p></div>`);
-    if (!await prepare(g) && G === g) showToast('تعذّر تجهيز بعض الأصوات.');
-    if (G !== g) return;
-    g.head.startAt = Date.now() + 3600;
-    begin();
+    me = { s: '⭐', w: '' };
+    window.arenaTry = async () => {
+      me.s = living(me.s) ? '' : me.s;
+      me.w = living(me.w) ? '' : clean(me.w);
+      const g = G = fresh({ head: { ...headOf(qs, 'run'), to: ['me', 'b1', 'b2'] }, qs, live: { p: { me: { ...me }, b1: { s: '🚀', w: '' }, b2: { s: '', w: '' } }, r: {}, s: {} } }, false);
+      Object.assign(g, { demo: true, me: 'me', skew: 0, names: { me: 'أنت', b1: 'طالب أول', b2: 'طالب ثانٍ' } });
+      paint(`<div class="ar">${topBar('تجربة', 'arenaClose()')}<p style="text-align:center; padding-top:35vh;">⏳ جارٍ تجهيز الصوت...</p></div>`);
+      if (!await prepare(g) && G === g) showToast('تعذّر تجهيز بعض الأصوات.');
+      if (G !== g) return;
+      g.head.startAt = Date.now() + 3600;
+      begin();
+    };
+    drawDoor('arenaTry()', 'أنت');
   };
 
   /* ---------- The student enters ---------- */
+  let me = { s: '', w: '' }, door = 0; // what he chooses at the door
+  const meKey = () => 'naqsh_game_me_' + (session.studentId || 'teacher');
+
   window.arenaEnter = async function () {
-    paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳ جارٍ الدخول...</p></div>');
+    paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳</p></div>');
     try {
       const g = await get('');
       if (!g || !g.head || !gameOpen(g.head) || !g.head.to.includes(session.studentId)) throw new Error('over');
-      G = fresh(g, false);
-      G.me = session.studentId;
-      await clock();
-      await seat();
-      begin();
-    } catch (e) {
-      arenaClose();
-      showToast(e.message === 'over' ? 'انتهت اللعبة.' : 'تعذّر الدخول، تأكد من اتصال الإنترنت.');
-    }
+      const p = ((g.live || {}).p || {})[session.studentId];
+      me = { s: '', w: '' };
+      try { me = { ...me, ...JSON.parse(safeStorageGet(meKey()) || '{}') }; } catch (e) {}
+      if (p) { me = { s: p.s || '', w: p.w || '' }; return await enter(); } // he was in it already
+      if (g.head.st === 'run') return await enter();
+      drawDoor('arenaGo()', (state.students.find(x => x.id === session.studentId) || {}).name || '');
+      clearInterval(door);
+      door = setInterval(async () => { // the race may begin, or be called off, while he is choosing
+        try {
+          const h = await get('head');
+          if (!document.getElementById('arDoor')) return clearInterval(door);
+          if (!h) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); } else if (h.st === 'run') arenaGo();
+        } catch (e) {}
+      }, 2000);
+    } catch (e) { failed(e); }
   };
 
-  async function seat(a) {
-    const p = G.live.p, mine = p[G.me];
-    if (a === undefined) a = mine ? mine.a : AV.findIndex((x, i) => !Object.keys(p).some(k => p[k].a === i));
-    const g = G;
-    p[g.me] = { a: Math.max(0, a), ok: g.heard ? 1 : 0 };
-    await put('live/p/' + g.me, p[g.me]);
+  function failed(e) {
+    arenaClose();
+    showToast(e.message === 'over' ? 'انتهت اللعبة.' : 'تعذّر الدخول، تأكد من اتصال الإنترنت.');
   }
 
-  window.arenaAvatar = function (a) { seat(a).catch(() => {}); G.shown = ''; step(); };
+  async function enter() {
+    clearInterval(door);
+    const g = await get('');
+    if (!g || !g.head || !gameOpen(g.head)) throw new Error('over');
+    G = fresh(g, false);
+    G.me = session.studentId;
+    await clock();
+    await seat();
+    begin();
+  }
+
+  function drawDoor(go, name) {
+    paint(`<div class="ar" id="arDoor" data-name="${esc(name)}" data-go="${go}">
+      ${topBar('قبل الدخول', 'arenaClose()')}
+      <div style="text-align:center; margin:6px 0 16px;"><p class="ar-ask">هكذا يراك المتسابقون</p><span class="ar-me"></span></div>
+      <div class="ar-box" style="text-align:center;"><h4>اختر رمزاً لك (اختياري)</h4>
+        <div id="arSigns">${['', ...SIGNS].map(x => `<button type="button" class="ar-av" data-s="${x}" aria-label="${x || 'بلا رمز'}" onclick="arenaSign('${x}')">${x || '<small style="font-size:14px;">بلا</small>'}</button>`).join('')}</div>
+        <p style="margin:10px 0 6px; font-size:15px;">أو ضع رمزاً من لوحة المفاتيح:</p>
+        <input class="ar-in" id="arOwn" maxlength="8" autocomplete="off" aria-label="رمز من عندك" placeholder="" oninput="arenaSign(this.value, true)" /></div>
+      <div class="ar-box" style="text-align:center;"><h4>لقبك في اللعبة (اختياري)</h4>
+        <input class="ar-in" id="arNick" maxlength="16" autocomplete="off" aria-label="لقبك في اللعبة" placeholder="اتركه فارغاً ليظهر اسمك" value="${esc(me.w)}" oninput="arenaNick(this.value)" /></div>
+      <p id="arNo" role="alert" style="text-align:center; color:#ffd1a8; font-weight:700; min-height:26px; margin:0 0 8px;"></p>
+      <button type="button" class="ar-go" onclick="${go}">ادخل اللعبة</button>
+    </div>`);
+    const own = document.getElementById('arOwn');
+    own.placeholder = 'مثل: 🎨';
+    if (me.s && !SIGNS.includes(me.s)) own.value = me.s;
+    doorNow();
+  }
+
+  function doorNow() {
+    const el = document.getElementById('arDoor'), badSign = living(me.s), badNick = living(me.w), text = /[\u0621-\u064Aa-z0-9]/i.test(me.s);
+    if (!el) return false;
+    el.querySelectorAll('.ar-av').forEach(b => { b.classList.toggle('on', b.dataset.s === me.s); b.setAttribute('aria-pressed', String(b.dataset.s === me.s)); });
+    const s = badSign || text ? '' : me.s, w = badNick ? '' : clean(me.w);
+    el.querySelector('.ar-me').textContent = (s ? s + ' ' : '') + (w || el.dataset.name);
+    document.getElementById('arNo').textContent = badSign || badNick ? 'لا نختار المخلوقات الحية. اختر غيرها.' : text ? 'الرمز صورة صغيرة لا كلام. اكتب الكلام في خانة اللقب.' : '';
+    return !badSign && !badNick && !text;
+  }
+
+  window.arenaSign = function (x, own) {
+    me.s = String(x).trim();
+    if (!own) document.getElementById('arOwn').value = '';
+    doorNow();
+  };
+  window.arenaNick = function (x) { me.w = x; doorNow(); };
+
+  function doorDone() { // what is not allowed simply does not go in
+    if (living(me.s) || /[\u0621-\u064Aa-z0-9]/i.test(me.s)) me.s = '';
+    me.w = living(me.w) ? '' : clean(me.w);
+    safeStorageSet(meKey(), JSON.stringify(me));
+  }
+
+  window.arenaGo = async function () {
+    clearInterval(door);
+    doorDone();
+    paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳ جارٍ الدخول...</p></div>');
+    try { await enter(); } catch (e) { failed(e); }
+  };
+
+  async function seat() {
+    const g = G;
+    g.live.p[g.me] = { s: me.s, w: me.w, ok: g.heard ? 1 : 0 };
+    await put('live/p/' + g.me, g.live.p[g.me]);
+  }
+
+  // The teacher takes away a title he does not like
+  window.arenaUnname = function (id) {
+    const g = G;
+    put('live/x/' + id, 1).then(() => { if (G !== g) return; g.live.x = { ...(g.live.x || {}), [id]: 1 }; g.shown = ''; step(); }).catch(() => showToast('تعذّر الحذف، تأكد من اتصال الإنترنت.'));
+  };
 
   /* ---------- The game itself ---------- */
   function fresh(g, host) {
     const l = g.live || {};
-    return { head: g.head, qs: g.qs || [], live: { p: l.p || {}, r: l.r || {}, s: l.s || {} }, host, me: '', skew: clockSkew, shown: '', mine: {}, order: [], cut: {}, snd: {}, busy: false, last: 0, timer: 0 };
+    return { head: g.head, qs: g.qs || [], live: { p: l.p || {}, r: l.r || {}, s: l.s || {}, x: l.x || {} }, host, me: '', skew: clockSkew, shown: '', mine: {}, order: [], cut: {}, snd: {}, busy: false, last: 0, timer: 0 };
   }
 
   async function clock() { // the best of three: how far this phone is from the server, to a fraction of a second
@@ -442,7 +552,7 @@
     if (!g.demo && !g.heard) prepare(g).then(ok => {
       if (G !== g || !ok) return;
       g.heard = true;
-      if (g.me && g.live.p[g.me]) seat(g.live.p[g.me].a).catch(() => {});
+      if (g.me && g.live.p[g.me]) seat().catch(() => {});
     });
     g.timer = setInterval(() => { if (G !== g) return clearInterval(g.timer); step(); }, 120);
     step();
@@ -521,17 +631,16 @@
         n.me = g.me; n.skew = g.skew;
         quiet();
         n.snd = g.snd; // the sounds already here
-        const seatOf = (g.live.p[g.me] || {}).a;
         G = n;
         hush();
-        await seat(seatOf).catch(() => {});
+        await seat().catch(() => {});
         begin();
       } else {
-        const mine = g.live.r[g.me], sit = g.live.p[g.me], was = JSON.stringify(g.live.p);
+        const mine = g.live.r[g.me], sit = g.live.p[g.me], was = JSON.stringify([g.live.p, g.live.x]);
         g.head = h;
-        g.live = { p: (l && l.p) || {}, r: (l && l.r) || {}, s: { ...g.live.s, ...((l && l.s) || {}) } };
+        g.live = { p: (l && l.p) || {}, r: (l && l.r) || {}, s: { ...g.live.s, ...((l && l.s) || {}) }, x: (l && l.x) || {} };
         if (g.me) { g.live.r[g.me] = { ...(g.live.r[g.me] || {}), ...(mine || {}) }; if (sit) g.live.p[g.me] = sit; }
-        if (p.ph === 'lobby' && was !== JSON.stringify(g.live.p)) { g.shown = ''; }
+        if (p.ph === 'lobby' && was !== JSON.stringify([g.live.p, g.live.x])) { g.shown = ''; }
         if (p.ph === 'end' && !g.settled) { g.settled = true; g.shown = ''; } // the last answers have arrived
       }
       g.net = true;
@@ -610,7 +719,7 @@
     const el = box().querySelector('.ar-who');
     if (!el) return;
     const did = id => { const x = (G.live.r[id] || {})['q' + i]; return !!x && x.c !== ''; };
-    const html = players().map(id => `<span class="${did(id) ? 'did' : ''}">${AV[G.live.p[id].a] || ''} ${esc(nameOf(id))}${did(id) ? ' ✓' : ''}</span>`).join('') + (G.net === false ? '<div style="color:#ffd1a8; margin-top:6px;">الاتصال ضعيف...</div>' : '');
+    const html = players().map(id => `<span class="${did(id) ? 'did' : ''}">${called(id)}${did(id) ? ' ✓' : ''}</span>`).join('') + (G.net === false ? '<div style="color:#ffd1a8; margin-top:6px;">الاتصال ضعيف...</div>' : '');
     if (el.innerHTML !== html && el._h !== html) { el._h = html; el.innerHTML = html; }
   }
 
@@ -622,8 +731,8 @@
     paint(`<div class="ar">
       ${topBar(title(), exitCall())}
       <div class="ar-box" style="text-align:center;"><h4>${g.host ? `دخل ${inn.length} من ${g.head.to.length}` : 'بانتظار اكتمال المتسابقين'}</h4>
-        ${g.head.to.map(id => `<div class="ar-seat ${g.live.p[id] ? 'in' : 'out'}"><i>${g.live.p[id] ? AV[g.live.p[id].a] : '👤'}</i><strong>${esc(nameOf(id))}</strong>${g.live.p[id] && soundsOf(g.qs).length && !g.live.p[id].ok ? '<br><small>⏳ يجهز الصوت</small>' : ''}</div>`).join('')}</div>
-      ${g.me ? `<div class="ar-box" style="text-align:center;"><h4>اختر رفيقك في السباق</h4>${AV.map((x, i) => { const taken = Object.keys(g.live.p).some(id => id !== g.me && g.live.p[id].a === i); return `<button type="button" class="ar-av ${(g.live.p[g.me] || {}).a === i ? 'on' : ''}" ${taken ? 'disabled style="opacity:.25;"' : ''} onclick="arenaAvatar(${i})">${x}</button>`; }).join('')}</div>
+        ${g.head.to.map(id => `<div class="ar-seat ${g.live.p[id] ? 'in' : 'out'}"><i>${g.live.p[id] ? face(id).s || '✓' : '⏳'}</i><strong>${esc(face(id).w || nameOf(id))}</strong>${g.host && face(id).w ? `<br><small>${esc(nameOf(id))}</small><br><button type="button" class="ar-x" style="padding:4px 9px; font-size:13px; margin-top:4px;" onclick="arenaUnname('${id}')">احذف اللقب</button>` : ''}${g.live.p[id] && soundsOf(g.qs).length && !g.live.p[id].ok ? '<br><small>⏳ يجهز الصوت</small>' : ''}</div>`).join('')}</div>
+      ${g.me ? `
         <p style="text-align:center; font-size:17px;">يبدأ المعيّد السباق بعد قليل..</p>` : ''}
       ${g.host ? `<p style="text-align:center; line-height:1.8;">يظهر لهم مربع «لعبة» مكان «درسي» في صفحتهم الرئيسية. ابدأ حين يدخل من تريد${soundsOf(g.qs).length ? '، وتختفي عنهم «يجهز الصوت»' : ''}.</p>
         <button type="button" class="ar-go" ${inn.length ? '' : 'disabled'} onclick="arenaStart()">🏁 ابدأ السباق</button>
@@ -665,12 +774,12 @@
   function drawShow(p) {
     const q = G.qs[p.i], mine = (G.live.r[G.me] || {})['q' + p.i], ok = !!mine && mine.c === q.a, most = G.head.n * 200;
     quiet();
-    const lanes = players(), at = s => `calc(${Math.min(1, s / most)} * (100% - 66px))`, gain = points(G.me, p.i).sum - (p.i ? points(G.me, p.i - 1).sum : 0);
+    const lanes = players(), at = s => `calc(${Math.min(1, s / most)} * (100% - 134px))`, gain = points(G.me, p.i).sum - (p.i ? points(G.me, p.i - 1).sum : 0);
     paint(`<div class="ar">
       ${topBar(`السؤال ${p.i + 1} من ${G.head.n}`, exitCall())}
       ${G.me ? `<div class="ar-res" style="color:${ok ? '#8ff0b5' : '#ffd1a8'};">${ok ? `أحسنت ✓ +${gain}` : mine && mine.c !== '' ? 'حاول في التالي' : 'انتهى الوقت'}</div>` : ''}
       <div class="ar-q book-font" style="font-size:22px;">${esc(q.full).replace(' ... ', '<br>')}</div>
-      ${lanes.map(id => `<div class="ar-lane ${id === G.me ? 'mine' : ''}"><b>${esc(nameOf(id))}</b><i data-id="${id}" style="right:${at(p.i ? points(id, p.i - 1).sum : 0)};">${AV[G.live.p[id].a] || '🐎'}</i><em></em></div>`).join('')}
+      ${lanes.map(id => `<div class="ar-lane ${id === G.me ? 'mine' : ''}"><i data-id="${id}" style="right:${at(p.i ? points(id, p.i - 1).sum : 0)};">${called(id)}</i><em></em></div>`).join('')}
     </div>`);
     if (G.me) beep(ok ? [[659, 0, 0.14], [784, 0.12, 0.14], [1047, 0.24, 0.3]] : [[330, 0, 0.2], [262, 0.18, 0.3]], 0.17);
     const g = G;
@@ -689,8 +798,8 @@
     const old = box() && box().querySelector('.sky-fire');
     paint(`<div class="scenery">${skyLand('desert')}</div><canvas class="sky-fire"></canvas><div class="ar">
       ${topBar('النتيجة', exitCall())}
-      ${win.length ? `<div style="text-align:center; margin:10px 0 18px;"><div style="font-size:64px;">${win.map(x => AV[g.live.p[x.id].a]).join('')}</div><div class="book-font" style="font-size:30px; font-weight:700; color:#ffe49a;">${win.length > 1 ? 'الفائزون' : 'الفائز'}: ${win.map(x => esc(nameOf(x.id))).join(' و')}</div></div>` : ''}
-      ${list.map(x => `<div class="ar-row ${x.r === 1 && x.sum ? 'first' : ''}"><span>${['🥇', '🥈', '🥉'][x.r - 1] || x.r} ${AV[g.live.p[x.id].a]} ${esc(nameOf(x.id))}</span><span>${x.sum} <small>(${x.ok}/${g.head.n})</small></span></div>`).join('')}
+      ${win.length ? `<div style="text-align:center; margin:10px 0 18px;"><div style="font-size:64px;">${win.map(x => face(x.id).s).join('') || '🏆'}</div><div class="book-font" style="font-size:30px; font-weight:700; color:#ffe49a;">${win.length > 1 ? 'الفائزون' : 'الفائز'}: ${win.map(x => esc(face(x.id).w || nameOf(x.id))).join(' و')}</div></div>` : ''}
+      ${list.map(x => `<div class="ar-row ${x.r === 1 && x.sum ? 'first' : ''}"><span>${['🥇', '🥈', '🥉'][x.r - 1] || x.r} ${both(x.id)}</span><span>${x.sum} <small>(${x.ok}/${g.head.n})</small></span></div>`).join('')}
       <p style="text-align:center; font-size:18px; margin:14px 0;">بارك الله فيكم جميعاً، وزادكم حفظاً وإتقاناً.</p>
       ${g.host ? `<div class="ar-box"><h4>ما يحتاج إلى مراجعة (يظهر لك وحدك)</h4>${list.map(x => `<p style="margin:0 0 6px; line-height:1.8;"><strong>${esc(nameOf(x.id))}:</strong> ${wrong(x.id).join('، ') || 'لم يخطئ ✓'}</p>`).join('')}</div>
         <button type="button" class="ar-go" onclick="arenaAgain()">🔁 جولة أخرى</button>
@@ -724,6 +833,7 @@
     const g = G;
     hush();
     quiet();
+    clearInterval(door);
     if (g) {
       clearInterval(g.timer);
       Object.keys(g.snd).forEach(id => { try { g.snd[id].destroy(); } catch (e) {} });
