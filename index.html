@@ -4400,7 +4400,7 @@ ${esc(sub.feedback || '')}</textarea>
     const poetOf = t => !t ? '' : t.poet || POETS[t.id] || (/^الروح والريحان/.test(t.title || '') ? 'alive' : '');
 
     function reciteManners(t) {
-      const is = poetOf(t), say = is === 'alive' ? 'قال الناظم وفّقه الله وأعانه:' : is === 'dead' ? 'قال الناظم رحمه الله:' : '';
+      const is = poetOf(t), say = is === 'alive' ? 'قال الناظم وفّقه الله:' : is === 'dead' ? 'قال الناظم رحمه الله:' : '';
       return `
         <div style="background:#fff9eb; border:1.5px solid var(--gold-border); border-radius:14px; padding:12px 14px; margin-bottom:12px; line-height:1.9;">
           <strong style="color:var(--emerald);">🌿 من أدب الطالب</strong>
@@ -6121,7 +6121,7 @@ ${esc(sub.feedback || '')}</textarea>
             </div>
             <div>
               <label class="field-label" for="txPoet">الدعاء للناظم عند التسميع</label>
-              <select id="txPoet">${[['none', 'لم يُحدَّد'], ['alive', 'حيّ: وفّقه الله وأعانه'], ['dead', 'متوفّى: رحمه الله']].map(([k, n]) => `<option value="${k}" ${(poetOf(t) || 'none') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
+              <select id="txPoet">${[['none', 'لم يُحدَّد'], ['alive', 'حيّ: وفّقه الله'], ['dead', 'متوفّى: رحمه الله']].map(([k, n]) => `<option value="${k}" ${(poetOf(t) || 'none') === k ? 'selected' : ''}>${n}</option>`).join('')}</select>
             </div>
             <div>
               <label class="field-label" for="txMeter">البحر</label>
