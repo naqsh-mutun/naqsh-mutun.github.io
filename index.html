@@ -1066,8 +1066,9 @@
     .lbox small { font-size: 13px; color: var(--text-muted); font-weight: 400; }
     .lbox.on { background: var(--emerald); border-color: var(--emerald); color: #fff; box-shadow: 0 6px 16px rgba(27,94,67,.28); }
     .lbox.on small { color: #e7f4ec; }
-    .pass-verse { min-width: 46px; min-height: 44px; border-radius: 12px; border: 2px dashed #cbb98a; background: #fff; color: #8b8674; font-weight: 800; font-size: 17px; text-decoration: line-through; }
-    .pass-verse[aria-pressed="true"] { background: var(--emerald); border: 2px solid var(--emerald); color: #fff; text-decoration: none; }
+    .pass-verse { min-width: 56px; min-height: 46px; border-radius: 12px; border: 2px solid #cbb98a; background: #fff; color: #5d5743; font-weight: 800; font-size: 17px; }
+    .pass-verse[aria-pressed="true"] { background: var(--emerald); border-color: var(--emerald); color: #fff; }
+    .pass-verse[aria-pressed="true"]::before { content: "✓ "; }
     @supports not (aspect-ratio: 1 / 1) {
       .tile { min-height: 150px; }
       .yt-frame { height: 236px; }
@@ -1512,7 +1513,6 @@
         guardianShields: 0,    // total shields earned in سجل الحراسة
         forgottenNotes: [],    // [{ id, textId, note, date, resolved }]
         payoutHistory: [],     // [{ date, amount, note }]
-        starAdj: {},           // { textId: stars more or fewer than the memorized verses, _: gift stars }
         adjustRiyals: 0,       // teacher's manual correction of the total (+/-)
         teacherNotes: [],      // [{ date, text }]
         lastSeen: null
@@ -2027,10 +2027,15 @@
       return types.find(t => MediaRecorder.isTypeSupported(t)) || '';
     }
 
+    // All voices of a recitation: the student's, and the teacher's on it
+    function subAudios(x) {
+      return [x.audioId, x.feedbackAudio].concat((x.marks || []).map(k => k.audioId)).filter(Boolean);
+    }
+
     function collectMediaIds() {
       const ids = new Set();
       state.texts.forEach(t => { if (t.audioId) ids.add(t.audioId); });
-      state.submissions.forEach(s => { if (s.audioId) ids.add(s.audioId); });
+      state.submissions.forEach(s => subAudios(s).forEach(id => ids.add(id)));
       (state.lessons || []).forEach(l => { if (l.audioId) ids.add(l.audioId); });
       Object.values(state.recitations || {}).forEach(list => (Array.isArray(list) ? list : []).forEach(r => { if (r && r.audioId) ids.add(r.audioId); }));
       msgs.forEach(m => { if (m.audioId) ids.add(m.audioId); });
@@ -2182,7 +2187,7 @@
       const sound = Array.from(document.querySelectorAll('#appRoot audio')).some(x => !x.paused && !x.ended);
       clearTimeout(softWait);
       const half = Array.from(document.querySelectorAll('#appRoot input, #appRoot textarea')).some(x => (!x.getAttribute('oninput') || x.hasAttribute('data-half')) && x.type !== 'file' && (x.type === 'checkbox' ? x.checked !== x.defaultChecked : x.value !== x.defaultValue));
-      if (typing || sound || half || isRecording || document.querySelector('#appRoot [data-touched]')) { softWait = setTimeout(softRender, 1500); return; }
+      if (typing || sound || half || isRecording || noteRec || grading || document.querySelector('#appRoot [data-touched]')) { softWait = setTimeout(softRender, 1500); return; }
       render();
     }
 
@@ -2272,22 +2277,10 @@
       return getStudentTrackTexts(stu).reduce((sum, t) => sum + Number(t.verses || 0), 0);
     }
 
-    // Stars are the teacher's to give: by default one a verse, more or fewer as he chooses
-    function starsIn(stu, textId) {
-      return Math.max(0, (((stu.memorized || {})[textId]) || []).length + Number((stu.starAdj || {})[textId] || 0));
-    }
-
-    function putStars(stu, textId, n) { // after any change of the verses, so that n is the exact count
-      const adj = Math.max(0, n) - (((stu.memorized || {})[textId]) || []).length;
-      if (!stu.starAdj) stu.starAdj = {};
-      if (adj) stu.starAdj[textId] = adj; else delete stu.starAdj[textId];
-    }
-
     function getStudentStats(stu) {
       const trackTexts = getStudentTrackTexts(stu);
       const trackIds = new Set(trackTexts.map(t => t.id));
       let totalVerses = 0;
-      let stars = Math.max(0, Number((stu.starAdj || {})._ || 0));
       let completionBonusRiyals = 0;
       let completedCount = 0;
       const riyalRate = Number(state.settings.riyalPerVerse == null ? 1 : state.settings.riyalPerVerse);
@@ -2296,7 +2289,6 @@
       trackTexts.forEach(t => {
         const arr = (stu.memorized && stu.memorized[t.id]) || [];
         totalVerses += arr.length;
-        stars += starsIn(stu, t.id);
         if (stu.completedTexts && stu.completedTexts[t.id] && stu.completedTexts[t.id].doubled) {
           completedCount++;
           // Extra bonus upon completion: (mult - 1) * verses * riyalRate (default 2x => +1 extra riyal per verse)
@@ -2304,7 +2296,7 @@
         }
       });
 
-      const verseRiyals = stars * riyalRate;
+      const verseRiyals = totalVerses * riyalRate;
       const guardianEarned = Number(stu.guardianRiyals || 0);
       const baseEarned = verseRiyals + completionBonusRiyals + guardianEarned;
       const totalEarned = Math.max(0, baseEarned + Number(stu.adjustRiyals || 0));
@@ -2342,7 +2334,7 @@
 
       return {
         totalVerses,
-        stars,
+        stars: totalVerses,
         verseRiyals,
         completionBonusRiyals,
         guardianEarned,
@@ -3033,7 +3025,7 @@
         <div class="student-strip">
           ${activeStudents().map(s => `
             <button class="student-tab ${s.id === selectedStudentId ? 'active' : ''}" onclick="selectStudent('${s.id}')">
-              ${esc(s.name)} <span style="opacity:0.75; font-size:12px;">(${getStudentStats(s).stars}★)</span>
+              ${esc(s.name)} <span style="opacity:0.75; font-size:12px;">(${getStudentStats(s).totalVerses}★)</span>
             </button>
           `).join('')}
         </div>
@@ -3453,9 +3445,7 @@
       if (!stu.memorized[textId]) stu.memorized[textId] = [];
       const idx = stu.memorized[textId].indexOf(verseNum);
       if (idx >= 0) {
-        const had = starsIn(stu, textId);
         stu.memorized[textId].splice(idx, 1);
-        putStars(stu, textId, had - 1);
         clampAdjust(stu);
       } else {
         stu.memorized[textId].push(verseNum);
@@ -3585,7 +3575,7 @@
 
     /* ---------- Teacher control of a student's stars, money and shields ---------- */
     const BALANCE_FIELDS = ['memorized', 'consolidation', 'completedTexts', 'paidRiyals', 'guardianRiyals',
-      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals', 'starAdj'];
+      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals'];
     const balanceUndo = {}; // { studentId: [snapshots] } — until the page is closed
 
     function clampAdjust(stu) {
@@ -3647,18 +3637,23 @@
       const text = getTextById(textId);
       const n = balanceNumber(value);
       if (!text || n === null) { openBalanceModal(stuId, true); return showToast('اكتب رقماً صحيحاً، صفراً أو أكثر'); }
-      balanceEdit(stuId, stu => putStars(stu, textId, n));
-    }
-
-    function setGiftStars(stuId, value) {
-      const n = balanceNumber(value);
-      if (n === null) { openBalanceModal(stuId, true); return showToast('اكتب رقماً صحيحاً، صفراً أو أكثر'); }
-      balanceEdit(stuId, stu => { stu.starAdj = { ...(stu.starAdj || {}), _: n }; });
+      const want = Math.min(n, Number(text.verses) || 0);
+      balanceEdit(stuId, stu => {
+        if (!stu.memorized) stu.memorized = {};
+        const arr = (stu.memorized[textId] || []).slice().sort((a, b) => a - b);
+        while (arr.length > want) arr.pop();
+        for (let i = 1; arr.length < want; i++) if (!arr.includes(i)) arr.push(i);
+        stu.memorized[textId] = arr.sort((a, b) => a - b);
+        if (want < text.verses && stu.completedTexts && stu.completedTexts[textId]) {
+          delete stu.completedTexts[textId];
+          showToast(`أُلغي ختم «${text.shortTitle}» ومكافأته لأن نجومه نقصت`);
+        }
+      });
     }
 
     function clearAllStars(stuId) {
-      balanceEdit(stuId, (stu, st) => { stu.starAdj = {}; st.trackTexts.forEach(t => putStars(stu, t.id, 0)); });
-      showToast('حُذفت كل النجوم، وبقيت أبياته المحفوظة');
+      balanceEdit(stuId, stu => { stu.memorized = {}; stu.completedTexts = {}; stu.consolidation = {}; });
+      showToast('حُذفت كل النجوم');
     }
 
     function setPayout(stuId, i, value) {
@@ -3702,7 +3697,7 @@
         `سيعود «${stu.name}» إلى الصفر: النجوم، وعلامات الختم، وأسبوع التثبيت، والمكسب، والمستحقات، وسجل الصرف، ودروع الحراسة. ويبقى حسابه ودروسه وتسميعاته كما هي.`,
         'نعم، صفّر العدّاد', () => {
           balanceEdit(stuId, x => {
-            x.memorized = {}; x.consolidation = {}; x.completedTexts = {}; x.starAdj = {}; x.payoutHistory = [];
+            x.memorized = {}; x.consolidation = {}; x.completedTexts = {}; x.payoutHistory = [];
             x.paidRiyals = 0; x.guardianRiyals = 0; x.pendingGuardian = 0; x.guardianShields = 0; x.adjustRiyals = 0;
           });
           showToast(`صُفّر عدّاد ${stu.name}`);
@@ -3746,10 +3741,8 @@
         ${over > 0 ? `<div class="note-warn" style="margin-top:10px;">المصروف له أكثر من مكسبه بـ ${over} ${cur}، فلن يظهر له مستحق جديد حتى يكسب أكثر منها. إن أردت البدء من جديد فاحذف الصرف القديم من الأسفل.</div>` : ''}
 
         <h4 class="mini-title">★ النجوم (${st.stars})</h4>
-        <p style="margin:0 0 6px; font-size:14px; color:var(--text-muted);">أعطه منها ما شئت، فلا تتغير أبياته المحفوظة. ولتعديل المحفوظ نفسه المس الأبيات في خريطته.</p>
-        ${st.trackTexts.map(t => row(`${esc(t.shortTitle || t.title)} <small>(حفظ ${((stu.memorized && stu.memorized[t.id]) || []).length} من ${Number(t.verses) || 0})</small>`,
-          starsIn(stu, t.id), v => `setStars('${stu.id}','${t.id}',${v})`)).join('')}
-        ${row('🎁 نجوم هدية', Number((stu.starAdj || {})._ || 0), v => `setGiftStars('${stu.id}',${v})`)}
+        ${st.trackTexts.map(t => row(`${esc(t.shortTitle || t.title)} <small>من ${Number(t.verses) || 0}</small>`,
+          ((stu.memorized && stu.memorized[t.id]) || []).length, v => `setStars('${stu.id}','${t.id}',${v})`, Number(t.verses) || 0)).join('')}
         <button type="button" class="btn-danger btn-sm" style="margin-top:10px;" ${st.stars ? '' : 'disabled'} onclick="clearAllStars('${stu.id}')">🗑️ حذف كل النجوم</button>
 
         <h4 class="mini-title">💵 سجل الصرف (${st.paid} ${cur})</h4>
@@ -4353,6 +4346,7 @@ ${spans.length ? `
               ${groups.slice(0, subsShown).map(g => {
                 const sub = g[0], tx = getTextById(sub.textId), many = g.length > 1, who = state.students.find(x => x.id === sub.studentId);
                 const known = who && tx ? (who.memorized || {})[tx.id] || [] : [], fresh = isTeacher && who && tx ? Array.from(new Set(g.reduce((l, x) => l.concat(versesIn(x)), []))).filter(n => !known.includes(n)).sort((a, b) => a - b) : [], ids = g.map(x => x.id).join(',');
+                const marks = g.reduce((l, x) => l.concat(x.marks || []), []).sort((a, b) => a.at - b.at);
                 return `
                   <div style="border:1.5px solid ${sub.status === 'pending' ? '#e6be6a' : '#b7decb'}; border-radius:12px; padding:14px; background:#fffdf9;">
                     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
@@ -4363,7 +4357,7 @@ ${spans.length ? `
                         <div style="font-size:12px; color:var(--text-muted);">${formatDateTime(sub.createdAt)}</div>
                       </div>
                       <span class="badge ${sub.status === 'pending' ? 'badge-gold' : 'badge-emerald'}">
-                        ${sub.status === 'pending' ? 'بانتظار التقييم' : sub.result === 'ok' ? '✓ أتقن، إلى المراجعة' : sub.result === 'again' ? '↻ يعيد المحاولة' : 'تم التقييم ✓'}
+                        ${sub.status === 'pending' ? (marks.some(k => k.verses.length) ? 'قُيّم بعضه، وبقي بعضه' : 'بانتظار التقييم') : sub.result === 'ok' ? '✓ أتقن، إلى المراجعة' : sub.result === 'again' ? '↻ يعيد المحاولة' : 'تم التقييم ✓'}
                       </span>
                     </div>
                     ${g.slice().reverse().map(x => `
@@ -4376,22 +4370,26 @@ ${spans.length ? `
                         ${isPlayableAudio(x.audioData) ? `<audio controls src="${esc(x.audioData)}" style="width:100%; margin:8px 0;"></audio>` : ''}
                         ${x.audioId ? `<div style="margin:8px 0;">${mediaPlayerHtml(x.audioId, 'استماع للتسميع')}</div>` : ''}
                       </div>`).join('')}
-                    ${sub.stars ? `<div style="color:#8c620b; font-weight:800; margin-top:8px;">★ ${sub.stars === 1 ? 'نجمة واحدة' : sub.stars === 2 ? 'نجمتان' : sub.stars < 11 ? sub.stars + ' نجوم' : sub.stars + ' نجمة'}</div>` : ''}
-                    ${sub.feedback ? `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>تقييم المعيّد:</strong> ${esc(sub.feedback)}</div>` : ''}
+                    ${marks.map(k => `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>${k.verses && k.verses.length ? `✓ أتقن ${esc(runsText(k.verses))}` : '💬 تعليق المعيّد'}:</strong> ${esc(k.text)}${k.audioId ? `<div style="margin-top:6px;">${mediaPlayerHtml(k.audioId, 'اسمع المعيّد')}</div>` : ''}</div>`).join('')}
+                    ${marks.some(k => k.verses.length) && sub.status === 'pending' ? `<div style="margin-top:8px; color:#8c620b; font-weight:700;">⏳ بقي بلا تقييم: ${esc(runsText(leftOf(g)))}</div>` : ''}
+                    ${g.filter(x => x.feedbackAudio || x === sub && x.feedback).slice(0, 1).map(x => `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>تقييم المعيّد:</strong> ${esc(x.feedback || '')}${x.feedbackAudio ? `<div style="margin-top:6px;">${mediaPlayerHtml(x.feedbackAudio, 'اسمع المعيّد')}</div>` : ''}</div>`).join('')}
                     ${isTeacher ? `
                       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
-                        <textarea id="fb_${sub.id}" class="grow" rows="2" oninput="growBox(this)" data-half placeholder="تقييمك (الفارغ = أحسنت)" style="flex:1 0 100%;" aria-label="تقييم المعيّد">
-${esc(sub.feedback || '')}</textarea>
+                        <textarea id="fb_${sub.id}" class="grow" rows="2" oninput="growBox(this);fbDraft['${sub.id}']=this.value" data-half placeholder="تقييمك (الفارغ = أحسنت)" style="flex:1 0 100%;" aria-label="تقييم المعيّد">
+${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</textarea>
+                        <div id="note_${sub.id}" style="flex:1 0 100%;">${noteHtml(sub.id)}</div>
                         ${fresh.length ? `
                           <div style="flex:1 0 100%;">
-                            <div style="font-weight:700; font-size:14.5px; margin-bottom:6px;">الأبيات التي أتقنها${fresh.length > 1 ? ' (المس البيت الذي لم يتقنه لتستثنيه)' : ''}:</div>
-                            <div id="pass_${sub.id}" style="display:flex; flex-wrap:wrap; gap:6px;">${fresh.map(n => `<button type="button" class="pass-verse" data-n="${n}" aria-pressed="true" aria-label="البيت ${n}" onclick="passVerse(this, '${sub.id}')">${n}</button>`).join('')}</div>
+                            <div style="font-weight:700; font-size:14.5px; margin-bottom:6px;">${fresh.length > 1 ? 'ضع ✓ على ما أتقنه من الأبيات' : 'ضع ✓ على البيت إن أتقنه'} (لكل بيت نجمته):</div>
+                            <div id="pass_${sub.id}" style="display:flex; flex-wrap:wrap; gap:8px;">
+                              ${fresh.map(n => `<button type="button" class="pass-verse" data-n="${n}" aria-pressed="${(ticks[sub.id] || []).includes(n)}" aria-label="البيت ${n}" onclick="tickVerse('${sub.id}', this)">${n}</button>`).join('')}
+                              ${fresh.length > 1 ? `<button type="button" class="btn-soft btn-sm" onclick="tickVerse('${sub.id}')">✓ الكل</button>` : ''}
+                            </div>
                           </div>
-                          ${starPicker(sub.id, fresh.length, 'النجوم التي تهديها له')}
-                          <button class="btn-primary" onclick="gradeSubmission('${sub.id}', '${ids}', 'ok')">✓ أتقنها، إلى المراجعة</button>
-                          <button class="btn-outline" onclick="gradeSubmission('${sub.id}', '${ids}', 'again')">↻ يعيد المحاولة</button>`
-                        : `${who && !who.archived ? starPicker(sub.id, 0, sub.stars ? `أهديته ${sub.stars} ★، وتزيده الآن` : 'نجوم تهديها له إن شئت') : ''}
-                          <button class="btn-primary btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}')">حفظ التقييم</button>`}
+                          <button class="btn-primary" onclick="gradeSubmission('${sub.id}', '${ids}', 'ok')">إرسال تقييم ما عليه ✓</button>
+                          <button class="btn-outline" onclick="gradeSubmission('${sub.id}', '${ids}', 'again')">↻ ${marks.some(k => k.verses.length) ? 'يعيد ما بقي' : 'يعيد المحاولة'}</button>`
+                        : `<button class="btn-primary btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}')">حفظ التقييم</button>`}
+                        ${sub.status === 'pending' ? `<button class="btn-soft btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}', 'note')">💬 أرسله تعليقاً فقط</button>` : ''}
                         ${state.students.some(x => x.id === sub.studentId && !x.archived) ? `<button class="btn-gold btn-sm" onclick="selectedStudentId='${sub.studentId}'; setTab('map')">⭐ نجومه</button>` : ''}
                         ${many ? '' : `<button class="btn-danger btn-sm" onclick="deleteSubmission('${sub.id}')">🗑️ حذف</button>`}
                       </div>
@@ -4609,11 +4607,12 @@ ${esc(sub.feedback || '')}</textarea>
 
     // The student sees a number on «تسميعي» when a new assessment arrives
     const gradesKey = id => 'naqsh_grades_' + id;
-    const gradesOf = id => state.submissions.filter(x => x.studentId === id && x.gradedAt).map(x => x.id + x.gradedAt);
+    const markTime = x => x.gradedAt || x.markedAt; // markedAt: some of its verses are graded, the rest still waits
+    const gradesOf = id => state.submissions.filter(x => x.studentId === id && markTime(x)).map(x => x.id + markTime(x));
     function newGrades(id) {
       let seen = [];
       try { seen = JSON.parse(safeStorageGet(gradesKey(id)) || '[]'); } catch (e) {}
-      return new Set(state.submissions.filter(x => x.studentId === id && x.gradedAt && !seen.includes(x.id + x.gradedAt)).map(x => x.gradedAt)).size;
+      return new Set(state.submissions.filter(x => x.studentId === id && markTime(x) && !seen.includes(x.id + markTime(x))).map(markTime)).size;
     }
 
     // The box becomes as tall as what is written in it
@@ -4622,55 +4621,143 @@ ${esc(sub.feedback || '')}</textarea>
       el.style.height = el.scrollHeight + el.offsetHeight - el.clientHeight + 'px';
     }
 
-    function starPicker(id, n, label) {
-      return `
-        <div style="flex:1 0 100%; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
-          <span style="font-weight:700; font-size:14.5px;">★ ${label}:</span>
-          <span class="bal-ctl">
-            <button type="button" class="btn-soft bal-btn" aria-label="إنقاص نجمة" onclick="stepStars('${id}', -1)">−</button>
-            <input id="st_${id}" class="bal-inp" type="text" inputmode="numeric" value="${n}" aria-label="عدد النجوم" onfocus="this.select()" oninput="this.dataset.touched = '1'" />
-            <button type="button" class="btn-soft bal-btn" aria-label="زيادة نجمة" onclick="stepStars('${id}', 1)">+</button>
-          </span>
+    const runsText = list => runsOf(list).map(runText).join('، ');
+
+    function leftOf(list) { // the verses recited that are not mastered yet
+      const stu = state.students.find(x => x.id === list[0].studentId), known = ((stu && stu.memorized) || {})[list[0].textId] || [];
+      return Array.from(new Set(list.reduce((l, x) => l.concat(versesIn(x)), []))).filter(n => !known.includes(n)).sort((a, b) => a - b);
+    }
+
+    // What the teacher is preparing for a recitation, kept while the page is drawn again
+    const ticks = {}, fbDraft = {}, notes = {}; // by recitation: [verses], text, sound
+    let noteRec = null, grading = false;
+
+    function tickVerse(id, btn) { // no button: all of them
+      const list = Array.from(document.querySelectorAll(`#pass_${id} .pass-verse`)), on = x => x.getAttribute('aria-pressed') === 'true';
+      const every = !list.every(on);
+      list.forEach(x => { if (!btn || x === btn) x.setAttribute('aria-pressed', btn ? !on(x) : every); });
+      ticks[id] = list.filter(on).map(x => Number(x.dataset.n));
+      document.getElementById('pass_' + id).dataset.touched = '1';
+    }
+
+    function noteHtml(id) {
+      const rec = noteRec && noteRec.id === id;
+      return `<div ${rec || notes[id] ? 'data-touched="1"' : ''} style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <button type="button" class="btn-${rec ? 'danger' : 'outline'} btn-sm" onclick="toggleNote('${id}')">${rec ? '⏹ أوقف التسجيل' : notes[id] ? '🎙️ أعد التسجيل' : '🎙️ قيّم بصوتك'}</button>
+          ${rec ? '<span style="color:var(--danger, #b3261e); font-weight:700;">● يسجّل الآن</span>' : ''}
+          ${!rec && !notes[id] ? `<label class="btn-soft btn-sm" style="cursor:pointer; display:inline-flex; align-items:center;">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="noteFile('${id}', this)" /></label>` : ''}
+          ${!rec && notes[id] ? `<audio controls src="${esc(notes[id])}" style="flex:1 1 180px; min-width:0; height:42px;"></audio><button type="button" class="btn-danger btn-sm" onclick="dropNote('${id}')" aria-label="حذف التسجيل">🗑️</button>` : ''}
         </div>`;
     }
 
-    function stepStars(id, d) {
-      const inp = document.getElementById('st_' + id);
-      inp.value = Math.max(0, (balanceNumber(inp.value) || 0) + d);
-      inp.dataset.touched = '1';
+    function drawNote(id) {
+      const box = document.getElementById('note_' + id);
+      if (box) box.innerHTML = noteHtml(id);
     }
 
-    function passVerse(btn, id) {
-      btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true');
-      btn.parentNode.dataset.touched = '1';
-      const inp = document.getElementById('st_' + id); // follows the verses until he sets it himself
-      if (!inp.dataset.touched) inp.value = btn.parentNode.querySelectorAll('[aria-pressed="true"]').length;
+    function dropNote(id) {
+      delete notes[id];
+      drawNote(id);
     }
 
-    function gradeSubmission(subId, ids = subId, result = '') {
-      const inp = document.getElementById('fb_' + subId), all = ids.split(','), list = state.submissions.filter(x => all.includes(x.id));
-      if (!list.length || !inp) return;
-      const at = Date.now(), stu = state.students.find(x => x.id === list[0].studentId), t = getTextById(list[0].textId);
-      const starInp = document.getElementById('st_' + subId), gift = starInp && result !== 'again' ? balanceNumber(starInp.value) : 0;
-      if (gift === null) return showToast('اكتب عدد النجوم رقماً، صفراً أو أكثر');
-      const had = stu && t ? starsIn(stu, t.id) : 0, inTrack = !!(stu && t && getStudentTrackTexts(stu).some(x => x.id === t.id));
-      let told = 'تم حفظ التقييم للطالب' + (gift ? ` ★${gift}` : '');
+    function noteFile(id, inp) {
+      readFileAsAudio(inp.files[0], 5, m => { notes[id] = m.dataUrl; drawNote(id); });
+    }
+
+    function cancelNote() {
+      const n = noteRec;
+      noteRec = null;
+      if (n) { n.cancelled = true; try { n.recorder.stop(); } catch (e) {} }
+    }
+
+    async function toggleNote(id) {
+      if (noteRec) {
+        if (noteRec.id !== id) return showToast('أوقف التسجيل الجاري أولاً ⏹');
+        try { noteRec.recorder.stop(); } catch (e) {}
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || typeof MediaRecorder === 'undefined') return showToast('التسجيل لا يعمل هنا؛ افتح التطبيق في Safari أو Google Chrome.');
+      let stream;
+      try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
+      catch (e) { return showToast('تعذّر الوصول للميكروفون؛ اسمح للمتصفح باستخدامه.'); }
+      if (noteRec || activeTab !== 'recite') return stream.getTracks().forEach(t => t.stop());
+      document.querySelectorAll('audio').forEach(a => a.pause());
+      const mime = pickRecorderMime(), chunks = [], recorder = new MediaRecorder(stream, mime ? { mimeType: mime, audioBitsPerSecond: 48000 } : { audioBitsPerSecond: 48000 });
+      const rec = noteRec = { id, recorder, cancelled: false };
+      recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      recorder.onstop = () => {
+        stream.getTracks().forEach(t => t.stop());
+        if (noteRec === rec) noteRec = null;
+        if (rec.cancelled) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          if (reader.result.length > 7e6) showToast('التسجيل طويل جداً؛ اجعله أقصر.');
+          else notes[id] = reader.result;
+          drawNote(id);
+        };
+        reader.readAsDataURL(new Blob(chunks, { type: recorder.mimeType || mime || 'audio/webm' }));
+      };
+      recorder.start();
+      drawNote(id);
+    }
+
+    function messageTo(stuId) {
+      msgDraft = { to: [stuId], text: '', recite: false, audio: '' };
+      setTab('msgs');
+    }
+
+    // 'ok' grades only the ticked verses: each gets its star and goes to review, and the others keep waiting. 'note' is a comment alone
+    async function gradeSubmission(subId, ids = subId, result = '') {
+      const inp = document.getElementById('fb_' + subId), all = ids.split(',');
+      let list = state.submissions.filter(x => all.includes(x.id));
+      if (!list.length || !inp || grading) return;
+      if (noteRec) return showToast('أوقف التسجيل أولاً ⏹');
+      const at = Date.now(), typed = inp.value.trim(), sound = notes[subId];
+      const picked = Array.from(document.querySelectorAll(`#pass_${subId} .pass-verse[aria-pressed="true"]`)).map(b => Number(b.dataset.n));
+      if (result === 'again' && picked.length) return showToast('أرسل أولاً تقييم ما وضعت عليه ✓، ثم اختر الإعادة لما بقي.');
+      if (result === 'ok' && !picked.length) return showToast('ضع ✓ على الأبيات التي أتقنها أولاً.');
+      if (result === 'note' && !typed && !sound) return showToast('اكتب تعليقك أو سجّله بصوتك أولاً.');
+      let audioId = '';
+      if (sound) {
+        audioId = newMediaId('fb');
+        grading = true;
+        showToast('⏳ جارٍ إرسال صوتك...');
+        const ok = await putMedia(audioId, { dataUrl: sound, name: 'تقييم المعيّد', size: Math.round(sound.length * 0.75), type: (sound.match(/^data:([^;,]+)/) || [])[1] || '' });
+        grading = false;
+        if (!ok) return showToast('لم يُرسل الصوت؛ تأكد من الإنترنت ثم أعد الإرسال. تسجيلك باقٍ.');
+        mediaCache[audioId] = sound;
+        list = state.submissions.filter(x => all.includes(x.id)); // news may have come meanwhile
+        if (!list.length) return deleteMedia(audioId);
+      }
+      const praise = sound ? '' : 'أحسنت وبارك الله فيك!', stu = state.students.find(x => x.id === list[0].studentId), t = getTextById(list[0].textId);
+      let told = 'تم حفظ التقييم للطالب', close = true;
+      if (result === 'note') {
+        close = false;
+        list[0].marks = [...(list[0].marks || []), { verses: [], text: typed, at, audioId }];
+        list[0].markedAt = at;
+        told = 'أُرسل تعليقك، والتسميع ما زال بانتظار التقييم';
+      }
       if (result === 'ok' && stu && t) {
-        const picked = Array.from(document.querySelectorAll(`#pass_${subId} [aria-pressed="true"]`)).map(b => Number(b.dataset.n));
-        if (!picked.length) return showToast('اختر الأبيات التي أتقنها، أو اضغط «يعيد المحاولة».');
         const set = new Set([...((stu.memorized || {})[t.id] || []), ...picked]);
         stu.memorized[t.id] = Array.from(set).sort((a, b) => a - b);
-        told = set.size >= Number(t.verses) ? `أتمّ ${stu.name} «${t.shortTitle || t.title}»! بقي اختباره كاملاً ثم اعتماد الختم.` : `انتقلت إلى مراجعة ${stu.name}، وأهديته ★${gift}`;
+        const left = leftOf(list);
+        close = !left.length;
+        list[0].marks = [...(list[0].marks || []), { verses: picked, text: typed || praise, at, audioId }];
+        list[0].markedAt = at;
+        told = set.size >= Number(t.verses) ? `أتمّ ${stu.name} «${t.shortTitle || t.title}»! بقي اختباره كاملاً ثم اعتماد الختم.`
+          : `أُرسل تقييم ${runsText(picked)} ★${picked.length}` + (left.length ? `، وبقي ${runsText(left)}` : '');
       }
-      if (stu && inTrack) { if (gift || result === 'ok') putStars(stu, t.id, had + gift); }
-      else if (stu && gift) stu.starAdj = { ...(stu.starAdj || {}), _: Number((stu.starAdj || {})._ || 0) + gift };
-      list.forEach(x => {
-        x.feedback = inp.value.trim() || (result === 'again' ? 'أحسنت المحاولة، أعد تسميعها حتى تتقنها.' : 'أحسنت وبارك الله فيك!');
+      if (close) list.forEach(x => {
+        if (result !== 'ok') x.feedback = typed || (result === 'again' ? 'أحسنت المحاولة، أعد تسميعها حتى تتقنها.' : praise);
+        if (result !== 'ok' && audioId && x === list[0]) {
+          list.forEach(y => { if (y.feedbackAudio) { deleteMedia(y.feedbackAudio); delete y.feedbackAudio; } });
+          x.feedbackAudio = audioId;
+        }
         x.status = 'graded';
         x.gradedAt = at;
         if (result) x.result = result;
-        if (gift && x === list[0]) x.stars = Number(x.stars || 0) + gift;
       });
+      (result === 'note' ? [fbDraft, notes] : [ticks, fbDraft, notes]).forEach(o => { delete o[subId]; });
       saveState();
       render();
       showToast(told);
@@ -4681,7 +4768,7 @@ ${esc(sub.feedback || '')}</textarea>
       if (!sub) return;
       askConfirm('حذف تسميع', `هل تريد حذف تسميع ${sub.studentName}${(sub.audioId || sub.audioData) ? ' مع تسجيله الصوتي' : ''}؟ لا يمكن التراجع.`, 'نعم، احذف', () => {
         state.submissions = state.submissions.filter(s => s.id !== subId);
-        if (sub.audioId) deleteMedia(sub.audioId);
+        subAudios(sub).forEach(deleteMedia);
         saveState();
         render();
         showToast('تم حذف التسميع');
@@ -5068,7 +5155,7 @@ ${esc(sub.feedback || '')}</textarea>
             ${myStats ? `
               <div class="badge" style="background:${myStats.rank.color}; color:#fff; font-size:15px; padding:7px 16px; margin-top:10px; white-space:normal;">
                 ${myStats.rank.key === 'none' && firstLevel
-                  ? `حفظت ${versesCount(myStats.totalVerses)} — احفظ ${Math.max(0, firstLevel.min - myStats.totalVerses)} أبيات أخرى لتصل إلى «${esc(firstLevel.title)}»`
+                  ? `معك ${myStats.totalVerses} ★ — احفظ ${Math.max(0, firstLevel.min - myStats.totalVerses)} أبيات أخرى لتصل إلى «${esc(firstLevel.title)}»`
                   : `لقبك الآن: ${esc(myStats.rank.title)}`}
               </div>
             ` : ''}
@@ -5272,7 +5359,7 @@ ${esc(sub.feedback || '')}</textarea>
     function sortStudents(by) {
       const list = activeStudents().slice();
       if (by === 'name') list.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
-      if (by === 'stars') list.sort((a, b) => getStudentStats(b).stars - getStudentStats(a).stars);
+      if (by === 'stars') list.sort((a, b) => getStudentStats(b).totalVerses - getStudentStats(a).totalVerses);
       if (by === 'track') list.sort((a, b) => (a.trackType !== 'junior') - (b.trackType !== 'junior'));
       orderStudents(list);
     }
@@ -5445,13 +5532,14 @@ ${esc(sub.feedback || '')}</textarea>
                         ${s.trackType === 'junior' ? 'الصغار' : 'الكبار'} (${st.trackTotal} بيتاً)
                       </td>
                       <td data-l="الورد">${['', 'بيت واحد', 'بيتان'][s.dailyTarget] || s.dailyTarget + ' أبيات'}</td>
-                      <td data-l="المحفوظ">${versesCount(st.totalVerses)} · ${st.stars} ★</td>
+                      <td data-l="المحفوظ">${st.totalVerses} ★</td>
                       <td class="wide">
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                           <button class="btn-soft btn-sm" onclick="copyStudentCreds('${s.id}')">📋 نسخ الدخول</button>
                           ${s.archived ? '' : `<button class="btn-soft btn-sm" onclick="openLoginCards('${s.id}')">🪪 بطاقة</button>`}
                           <button class="btn-outline btn-sm" onclick="openStudentModal('${s.id}')">تعديل</button>
                           <button class="btn-outline btn-sm" onclick="openBalanceModal('${s.id}')">⭐ النجوم والرصيد</button>
+                          <button class="btn-soft btn-sm" onclick="messageTo('${s.id}')">🎙️ رسالة له</button>
                           <button class="btn-soft btn-sm" onclick="setStudentArchived('${s.id}', true)">⏸️ إيقاف مؤقت</button>
                           <button class="btn-danger btn-sm" onclick="deleteStudent('${s.id}')">حذف</button>
                         </div>
@@ -5579,7 +5667,7 @@ ${esc(sub.feedback || '')}</textarea>
       if (!s) return;
       askConfirm('حذف طالب', `هل أنت متأكد من حذف الطالب «${s.name}» وجميع بياناته وتسميعاته؟ لا يمكن التراجع عن الحذف.`, 'نعم، احذف الطالب', () => {
         state.students = state.students.filter(x => x.id !== stuId);
-        state.submissions.forEach(x => { if (x.studentId === stuId) deleteMedia(x.audioId); });
+        state.submissions.forEach(x => { if (x.studentId === stuId) subAudios(x).forEach(deleteMedia); });
         state.submissions = state.submissions.filter(x => x.studentId !== stuId);
         if (selectedStudentId === stuId) selectedStudentId = state.students[0] ? state.students[0].id : null;
         saveState();
@@ -6011,11 +6099,11 @@ ${esc(sub.feedback || '')}</textarea>
       if (!session || session.role !== 'teacher') return;
       if (!cloudReady || !cloudConnected) return showToast('تأكد من اتصال الإنترنت ثم أعد المحاولة.');
       state.students.forEach(x => Object.assign(x, {
-        memorized: {}, consolidation: {}, completedTexts: {}, starAdj: {}, payoutHistory: [], forgottenNotes: [],
+        memorized: {}, consolidation: {}, completedTexts: {}, payoutHistory: [], forgottenNotes: [],
         paidRiyals: 0, guardianRiyals: 0, pendingGuardian: 0, guardianShields: 0, adjustRiyals: 0
       }));
       Object.keys(balanceUndo).forEach(k => delete balanceUndo[k]);
-      state.submissions.forEach(x => deleteMedia(x.audioId));
+      state.submissions.forEach(x => subAudios(x).forEach(deleteMedia));
       state.submissions = [];
       state.loginLogs = [];
       fetch(presenceUrl(''), { method: 'DELETE' }).catch(() => {});
@@ -8642,6 +8730,7 @@ ${esc(sub.feedback || '')}</textarea>
       }
 
       if (activeTab !== 'msgs' && msgRec) cancelMsgRec();
+      if (activeTab !== 'recite' && noteRec) cancelNote();
       const navItems = getNavItems();
       const currentNav = navItems.find(n => n.id === activeTab && !n.action) || null;
       if (!currentNav) activeTab = 'home';
@@ -9273,6 +9362,7 @@ ${esc(sub.feedback || '')}</textarea>
           </label>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
             <button type="button" class="btn-${msgRec ? 'danger' : 'outline'}" onclick="toggleMsgRec()">${msgRec ? '⏹ أوقف التسجيل' : msgDraft.audio ? '🎙️ أعد التسجيل' : '🎙️ أضف رسالة صوتية'}</button>
+            ${msgRec || msgDraft.audio ? '' : `<label class="btn-soft" style="cursor:pointer; display:inline-flex; align-items:center;">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="readFileAsAudio(this.files[0], 5, m => { msgDraft.audio = m.dataUrl; render(); })" /></label>`}
             ${msgDraft.audio ? `<audio controls src="${esc(msgDraft.audio)}" style="flex:1 1 200px;"></audio><button type="button" class="btn-danger btn-sm" onclick="msgDraft.audio='';render()" aria-label="حذف التسجيل">🗑️</button>` : ''}
           </div>
           <button type="button" class="btn-gold big-btn" style="width:100%;" ${msgSending || msgRec ? 'disabled' : ''} onclick="sendMessage()">${msgSending ? '⏳ جارٍ الإرسال...' : `📤 إرسال (${to.length === all.length ? 'الكل' : to.length})`}</button>
@@ -9566,7 +9656,7 @@ ${esc(sub.feedback || '')}</textarea>
       if (!came.length && !left.length) return;
       const spent = id => { const v = visitRows(day).filter(x => x.stu === id).pop(); return v ? ' بعد ' + fmtSpent(v.a) : ''; };
       showToast([came.length ? `🟢 دخل الآن: ${came.map(x => x.name).join('، ')}` : '', ...left.map(x => `⚪ خرج ${x.name}${spent(x.id)}`)].filter(Boolean).join(' — '));
-      const busy = isRecording || msgRec || sgRec || lessonRec || (segEd && segEd.rec) || Array.from(document.querySelectorAll('audio')).some(a => !a.paused);
+      const busy = isRecording || msgRec || noteRec || sgRec || lessonRec || (segEd && segEd.rec) || Array.from(document.querySelectorAll('audio')).some(a => !a.paused);
       if (came.length && !busy && safeStorageGet('naqsh_visit_sound') !== '0') chime();
     }
 
