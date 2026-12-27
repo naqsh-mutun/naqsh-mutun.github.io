@@ -5955,7 +5955,6 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
                 <input type="file" accept=".json" style="display:none;" onchange="importBackup(event)" />
               </label>
               <button type="button" class="btn-outline btn-sm" onclick="openAudioCheck()">🩺 فحص الأصوات</button>
-              <button type="button" class="btn-outline btn-sm" onclick="openFreshStart()">🚀 بدء جديد بعد التجربة</button>
             </div>
           </div>
         </div>
@@ -6263,6 +6262,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       audioMissing = bad;
     }
 
+    // Hidden at the teacher's request (Dec 2026), now that the boys have begun; no button opens it
     function openFreshStart() {
       openModal(`
         <div class="modal-head">
