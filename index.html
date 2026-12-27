@@ -4199,14 +4199,12 @@
         top = `
           ${renderWaitingCard()}
 
-          ${renderSegCard()}
-
           <div class="gold-card">
             <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
-              <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>🎧 الورد القادم لكل طالب</h3>
+              <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>🎧 دروس كل طالب</h3>
               <button class="btn-primary btn-sm" onclick="openLessonModal()">+ درس صوتي جديد</button>
             </div>
-            <p style="margin:0 0 12px; font-size:14px; color:var(--text-muted);">سجّل أو ارفع صوت الأبيات التي سيحفظها كل طالب بحسب مقداره اليومي، فيسمعه في صفحة «دروسي».</p>
+            <p style="margin:0 0 12px; font-size:14px; color:var(--text-muted);">ما يراه كل طالب الآن، والمتن الذي عليه، وما أنجزه، والورد الذي بعده.</p>
             <div style="display:flex; flex-direction:column; gap:8px;">
               ${activeStudents().map(s => {
                 const p = nextPortion(s);
@@ -4218,8 +4216,8 @@
                   <div class="lesson-row">
                     <div class="lr-main">
                       <strong>${esc(s.name)}</strong>
-                      <div style="font-size:13.5px; color:var(--text-muted);">${info}</div>
-                      ${(c => c && c.lesson && c.lesson !== l ? `<div style="font-size:13px; color:var(--emerald); font-weight:700;">يظهر له الآن الدرس الذي أرسلته: ${esc(portionLabel(c.text.id, c.from, c.to))}</div>` : '')(currentPortion(s))}
+                      ${studentNow(s)}
+                      ${(c => !p || p.done || (c && !c.lesson) ? (p && p.done ? `<div style="font-size:13.5px; color:#8c620b;">${info}</div>` : '') : `<div style="font-size:13.5px; color:var(--text-muted);">${c && c.from === p.from && c.to === p.to && c.text.id === p.text.id ? '' : `التالي في خطته: ${info}`}</div>`)(currentPortion(s))}
                       ${(w => w.length ? `<div style="font-size:13px; color:#8c620b; font-weight:700;">⏰ ${esc(portionLabel(w[0].textId, w[0].from, w[0].to))}، ${whenText(w[0].at)}${w.length > 1 ? ` (وبعده ${w.length - 1})` : ''}</div>` : '')(waitingLessons(s.id))}
                     </div>
                     <div class="lr-actions">
@@ -4232,6 +4230,8 @@
               }).join('') || '<p style="color:var(--text-muted); margin:0;">لا يوجد طلاب.</p>'}
             </div>
           </div>
+
+          ${renderSegCard()}
 
           <div class="gold-card">
             <h3 class="sec-title"><span class="sec-accent"></span>الدروس التي وصلت للطلاب (${lessonsSorted.length})</h3>
@@ -5224,6 +5224,20 @@ ${esc(sub.feedback || '')}</textarea>
       orderStudents(list);
     }
 
+    // What a student has before him now, the poem he is in, and what he has finished
+    function studentNow(s) {
+      const c = currentPortion(s), m = mapStage(s), list = lessonsOf(s), got = m.text ? (((s.memorized || {})[m.text.id]) || []).length : 0;
+      const total = m.text ? Number(m.text.verses) || 1 : 1, sealed = t => !!((s.completedTexts || {})[t.id] || {}).doubled, line = 'line-height:1.8; font-size:14.5px;';
+      return `
+        <div style="margin-top:4px;">
+          <div style="${line}">📖 <strong>المعروض عنده:</strong> ${!c ? 'لا شيء' : c.done ? 'لا درس الآن' : `<span style="color:var(--emerald); font-weight:700;">${esc(portionLabel(c.text.id, c.from, c.to))}</span>${c.lesson ? '' : ' <span style="color:var(--text-muted);">(من خطته، ولم ترسل له درسه)</span>'}`}</div>
+          <div style="${line}">📜 <strong>المتن الذي عليه:</strong> ${m.text ? `${esc(m.text.shortTitle || m.text.title)} <span style="color:var(--text-muted);">(حفظ ${got} من ${total})</span>` : 'أتمّ متون مساره'}</div>
+          ${m.text ? `<div style="height:6px; border-radius:6px; background:#eee4cc; overflow:hidden; max-width:320px; margin:2px 0 4px;"><div style="height:100%; width:${Math.min(100, got / total * 100)}%; background:var(--emerald);"></div></div>` : ''}
+          <div style="${line}">✅ <strong>أنجز:</strong> ${m.done.length ? m.done.map(t => esc(t.shortTitle || t.title) + (sealed(t) ? '' : ' <span style="color:#8c620b;">(ينتظر اعتماد الختم)</span>')).join('، ') : '<span style="color:var(--text-muted);">لم يختم متناً بعد</span>'}</div>
+          ${list.length ? `<details style="${line}"><summary style="cursor:pointer; font-weight:700; color:var(--emerald);">🎧 الدروس المتاحة عنده (${list.length})</summary>${list.map(l => `<div style="padding:3px 0;">${lessonPending(s, l) ? '⏳' : '✓'} ${esc(portionLabel(l.textId, l.from, l.to))} <span style="color:var(--text-muted);">${lessonPending(s, l) ? 'لم يُتمّه' : 'حفظه'}</span></div>`).join('')}</details>` : ''}
+        </div>`;
+    }
+
     function renderStudentsView() {
       return `
         <div class="gold-card">
@@ -5257,7 +5271,7 @@ ${esc(sub.feedback || '')}</textarea>
                   const st = getStudentStats(s);
                   return `
                     <tr>
-                      <td class="wide"><strong>${esc(s.name)}</strong></td>
+                      <td class="wide"><strong>${esc(s.name)}</strong><div style="font-weight:400;">${studentNow(s)}</div></td>
                       <td data-l="الرقم"><span class="badge badge-emerald" style="direction:ltr;">${esc(s.code)}</span></td>
                       <td data-l="السر"><code style="background:#f5efe0; padding:3px 8px; border-radius:6px; font-weight:700;">${esc(s.pin)}</code></td>
                       <td data-l="المسار">
