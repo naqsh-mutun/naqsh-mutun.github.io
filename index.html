@@ -819,7 +819,12 @@
       .page-heading { font-size: 20px; }
       .sync-pill { padding: 8px; }
       .sync-label { display: none; }
-      .notif-btn, .menu-toggle { width: 40px; height: 40px; min-height: 40px; }
+      .notif-btn, .menu-toggle { width: 38px; height: 40px; min-height: 40px; }
+      .topbar { gap: 8px; }
+      .topbar-left { gap: 8px; }
+      .topbar-actions { gap: 5px; }
+      .topbar-actions .btn-sm { padding: 6px 9px; }
+      body[data-role="teacher"] .topbar .brand-icon { display: none; }
     }
 
     /* ===== Open everywhere: in-app banner, share dialog, dialogs ===== */
@@ -1073,7 +1078,25 @@
       .tile { min-height: 150px; }
       .yt-frame { height: 236px; }
     }
+    /* Night: the colours themselves are worked out from the day's by nightSheet() */
+    html.dark { color-scheme: dark; }
+    html.dark, html.dark body { background-color: #0f1512; }
+    #certPrintArea { color: #232a25; }
+    html.dark #certPrintArea { color-scheme: light; }
+    html.dark .stone .hh-name { color: #4a3716 !important; }
+    @media (max-width: 720px) { html.dark .cards td { background: none !important; } }
+    @media (max-width: 350px) {
+      .topbar-actions .notif-btn { width: 33px; font-size: 14px; }
+      .topbar-actions { gap: 4px; }
+      .topbar-actions .btn-sm { padding: 6px 6px; font-size: 12.5px; }
+      .top-stone { padding: 5px 8px 6px; }
+      .top-stone .naqsh { width: 58px; }
+    }
+    .moon-btn[aria-pressed="true"], html.dark .moon-btn[aria-pressed="true"] { background: #f3d98a; border-color: #f3d98a; }
   </style>
+  <script>
+    try { if (localStorage.getItem('naqsh_dark') === '1') document.documentElement.className += ' dark'; } catch (e) {}
+  </script>
 </head>
 <body>
   <div id="openBanner"></div>
@@ -4666,7 +4689,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       return `<div ${rec || notes[id] ? 'data-touched="1"' : ''} style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
           <button type="button" class="btn-${rec ? 'danger' : 'outline'} btn-sm" onclick="toggleNote('${id}')">${rec ? '⏹ أوقف التسجيل' : notes[id] ? '🎙️ أعد التسجيل' : '🎙️ قيّم بصوتك'}</button>
           ${rec ? '<span style="color:var(--danger, #b3261e); font-weight:700;">● يسجّل الآن</span>' : ''}
-          ${!rec && !notes[id] ? `<label class="btn-soft btn-sm" style="cursor:pointer; display:inline-flex; align-items:center;">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="noteFile('${id}', this)" /></label>` : ''}
+          ${!rec && !notes[id] ? `<label class="btn btn-soft btn-sm">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="noteFile('${id}', this)" /></label>` : ''}
           ${!rec && notes[id] ? `<audio controls src="${esc(notes[id])}" style="flex:1 1 180px; min-width:0; height:42px;"></audio><button type="button" class="btn-danger btn-sm" onclick="dropNote('${id}')" aria-label="حذف التسجيل">🗑️</button>` : ''}
         </div>`;
     }
@@ -5318,6 +5341,143 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       render();
       showToast('تم حفظ سُلَّم الألقاب');
     }
+
+    /* ---------- Night mode ----------
+       One set of colours is written, the day's. At night each is turned by its use: a light ground becomes dark,
+       a dark ink becomes light, and what is already strong (buttons, badges) stays. It covers the style sheet and
+       the colours written on the elements, so whatever is added later follows by itself. */
+    const NIGHT_KEEP = '.login-card, #certPrintArea, #burst, .stone', NIGHT_SKIP = /login-card|cert|burst|sky-|stone|\.cut\b|moon-btn|html\.dark|:root/;
+    const isNight = () => document.documentElement.classList.contains('dark');
+    const nightWas = new WeakMap(); // element -> { day, night } of its style attribute
+    let dayVars = null;
+
+    function nightColor(text, use, page) {
+      let c = null, m;
+      if ((m = /^#([0-9a-f]{3,8})$/i.exec(text))) {
+        let h = m[1];
+        if (h.length < 5) h = h.replace(/./g, x => x + x);
+        c = [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16)).concat(h.length > 6 ? parseInt(h.slice(6, 8), 16) / 255 : 1);
+      } else if ((m = /^rgba?\(([^)]*)\)$/i.exec(text))) {
+        c = m[1].split(/[\s,/]+/).filter(Boolean).map(parseFloat);
+        if (c.length < 4) c.push(1);
+      } else if (/^white$/i.test(text)) c = [255, 255, 255, 1];
+      else if (/^black$/i.test(text)) c = [0, 0, 0, 1];
+      if (!c || c.some(isNaN)) return text;
+      const [R, G, B] = c.map(x => x / 255), hi = Math.max(R, G, B), lo = Math.min(R, G, B), d = hi - lo;
+      let L = (hi + lo) / 2, S = d ? d / (1 - Math.abs(2 * L - 1)) : 0, H = !d ? 150 : 60 * (hi === R ? ((G - B) / d + 6) % 6 : hi === G ? (B - R) / d + 2 : (R - G) / d + 4), A = c[3];
+      if (use === 'ground') {
+        if (L < 0.73 || (S > 0.75 && L < 0.83) || (L > 0.97 && A < 0.45)) return text; // strong colours, bright gold, and thin white veils over them
+        L = (L > 0.985 ? 0.155 : 0.11 + (1 - L) * 0.75) * (page ? 0.62 : 1);
+        S = d ? Math.min(0.22, S * 0.4) : 0.1;
+      } else if (use === 'ink') {
+        if (L >= 0.6) return text;
+        L = 0.93 - L * 0.5;
+        S = Math.min(0.55, S);
+      } else if (use === 'line') {
+        if (L < 0.3) { L = 0.42; } else if (L > 0.55) { L = 0.32; S = Math.min(0.35, S * 0.7); } else return text;
+      } else { // shade
+        if (L < 0.7) return text;
+        A = Math.min(A, 0.07);
+      }
+      return `hsla(${Math.round(H)}, ${Math.round(S * 100)}%, ${Math.round(L * 1000) / 10}%, ${Math.round(A * 100) / 100})`;
+    }
+
+    // A bright ground that stays at night (a gold medal) keeps the dark ink written with it
+    function keepsInk(decls) {
+      const g = decls.filter(d => /^background(-color|-image)?$/.test(d[0]) && !/^(none|transparent|initial)$/.test(d[1])).pop();
+      if (!g) return false;
+      const all = dayValue(g[1]).match(/#[0-9a-f]{6}\b|#[0-9a-f]{3}\b|rgb\([^)]*\)/gi) || [];
+      if (!all.length) return false;
+      const c = all[all.length - 1], k = c[0] === '#' ? (c.length < 6 ? c.slice(1).replace(/./g, x => x + x) : c.slice(1)).match(/../g).map(x => parseInt(x, 16)) : c.match(/[\d.]+/g).map(Number);
+      return nightColor(c, 'ground') === c && (k[0] * 0.3 + k[1] * 0.59 + k[2] * 0.11) > 140;
+    }
+
+    // One declaration at night, or '' when it holds no colour
+    function nightDecl(prop, value, page) {
+      const use = /^background/.test(prop) ? 'ground' : /^(color|caret-color|-webkit-text-fill-color)$/.test(prop) ? 'ink' : /^(border|outline)/.test(prop) ? 'line' : /^(box|text)-shadow$/.test(prop) ? 'shade' : '';
+      if (!use || /url\(/.test(value)) return '';
+      return dayValue(value).replace(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|\b(?:white|black)\b/gi, x => nightColor(x, use, page));
+    }
+
+    function dayValue(value) { // with the names of colours turned to the day's colours
+      if (!dayVars) {
+        dayVars = {};
+        const root = getComputedStyle(document.documentElement);
+        ['bg-paper', 'bg-card', 'bg-soft', 'emerald', 'emerald-dark', 'emerald-light', 'gold', 'gold-light', 'gold-border', 'text-main', 'text-muted', 'danger', 'danger-bg', 'shadow'].forEach(k => { dayVars[k] = root.getPropertyValue('--' + k).trim(); });
+      }
+      return value.replace(/var\(--([a-z-]+)(?:,\s*([^()]*(?:\([^()]*\))?))?\)/g, (all, k, other) => dayVars[k] || other || all);
+    }
+
+    const splitDecls = css => css.split(/;(?![^(]*\))/).map(x => { const i = x.indexOf(':'); return i < 0 ? null : [x.slice(0, i).trim(), x.slice(i + 1).trim()]; }).filter(Boolean);
+
+    function nightRules(list) {
+      return Array.from(list).map(rule => {
+        if (rule.selectorText !== undefined && rule.style) {
+          if (NIGHT_SKIP.test(rule.selectorText)) return '';
+          const page = /^(html|body)/.test(rule.selectorText) && !/\s/.test(rule.selectorText.split(',')[0]);
+          const decls = splitDecls(rule.style.cssText), keep = keepsInk(decls);
+          const css = decls.map(([p, v]) => { const n = keep && p === 'color' ? dayValue(v) : nightDecl(p, v, page); return n ? p + ':' + n : ''; }).filter(Boolean).join(';');
+          return css ? rule.selectorText.split(/,(?![^(]*\))/).map(x => { x = x.trim(); return /^html/.test(x) ? x.replace(/^html/, 'html.dark') : 'html.dark ' + x; }).join(',') + '{' + css + '}' : '';
+        }
+        const cond = rule.media ? '@media ' + rule.media.mediaText : rule.conditionText && rule.cssRules ? '@supports ' + rule.conditionText : '';
+        if (!cond || /print/.test(cond)) return '';
+        const inner = nightRules(rule.cssRules);
+        return inner ? cond + '{' + inner + '}' : '';
+      }).join('\n');
+    }
+
+    function nightSheet() {
+      let out = document.getElementById('nightCss');
+      if (!out) { out = document.createElement('style'); out.id = 'nightCss'; document.head.appendChild(out); }
+      const day = Array.from(document.querySelectorAll('style')).filter(x => x !== out && x.sheet);
+      if (out.dataset.n === String(day.length)) return;
+      out.dataset.n = day.length;
+      out.textContent = '@media screen {\n' + day.map(x => nightRules(x.sheet.cssRules)).join('\n') + '\n}';
+    }
+
+    function nightElement(el) {
+      const day = el.getAttribute('style'), was = nightWas.get(el);
+      if (!day || (was && was.night === day) || el.closest(NIGHT_KEEP)) return;
+      if (!/#|rgb|var\(|white|black/.test(day)) return;
+      const decls = splitDecls(day), keep = keepsInk(decls);
+      const night = decls.map(([p, v]) => p + ':' + (keep && p === 'color' ? v : nightDecl(p, v, el === document.body) || v)).join(';');
+      nightWas.set(el, { day, night });
+      if (night !== day) el.setAttribute('style', night);
+    }
+
+    const nightWalk = el => { if (el.nodeType !== 1) return; if (el.hasAttribute('style')) nightElement(el); el.querySelectorAll('[style]').forEach(nightElement); };
+    const nightEye = new MutationObserver(list => {
+      list.forEach(m => {
+        if (m.type === 'attributes') return nightElement(m.target);
+        m.addedNodes.forEach(n => { if (n.nodeName === 'STYLE' && n.id !== 'nightCss') nightSheet(); else nightWalk(n); });
+      });
+    });
+
+    function applyNight() {
+      const on = isNight(), bar = document.querySelector('meta[name="theme-color"]'), scheme = document.querySelector('meta[name="color-scheme"]');
+      if (bar) bar.setAttribute('content', on ? '#0f1512' : '#1b5e43');
+      if (scheme) scheme.setAttribute('content', on ? 'dark' : 'light only');
+      nightEye.disconnect();
+      if (on) {
+        nightSheet();
+        nightWalk(document.documentElement);
+        nightEye.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ['style'] });
+      } else document.querySelectorAll('[style]').forEach(el => {
+        const was = nightWas.get(el);
+        if (was && was.night === el.getAttribute('style')) el.setAttribute('style', was.day);
+        nightWas.delete(el);
+      });
+    }
+
+    function toggleNight() {
+      const on = !isNight();
+      document.documentElement.classList.toggle('dark', on);
+      safeStorageSet('naqsh_dark', on ? '1' : '0');
+      applyNight();
+      document.querySelectorAll('.moon-btn').forEach(b => b.setAttribute('aria-pressed', on));
+    }
+
+    if (isNight()) applyNight();
 
     // Student's page colour follows the ladder; celebrate when a new level is reached
     function applyRankTheme(stu) {
@@ -8804,6 +8964,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
                   ${unreadFor(session.studentId).length ? `<span class="notif-count">${unreadFor(session.studentId).length}</span>` : ''}
                 </button>
               ` : ''}
+              <button class="notif-btn moon-btn" onclick="toggleNight()" aria-pressed="${isNight()}" title="الوضع الليلي" aria-label="الوضع الليلي">🌙</button>
               <button class="notif-btn" onclick="openShareModal()" title="فتح في Google Chrome ومشاركة الرابط" aria-label="فتح في Google Chrome ومشاركة الرابط">🌐</button>
               ${session.role === 'teacher' ? `
                 <button class="notif-btn" onclick="setTab('activity')" title="حضور الطلاب" aria-label="حضور الطلاب">
@@ -9385,7 +9546,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
           </label>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
             <button type="button" class="btn-${msgRec ? 'danger' : 'outline'}" onclick="toggleMsgRec()">${msgRec ? '⏹ أوقف التسجيل' : msgDraft.audio ? '🎙️ أعد التسجيل' : '🎙️ أضف رسالة صوتية'}</button>
-            ${msgRec || msgDraft.audio ? '' : `<label class="btn-soft" style="cursor:pointer; display:inline-flex; align-items:center;">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="readFileAsAudio(this.files[0], 5, m => { msgDraft.audio = m.dataUrl; render(); })" /></label>`}
+            ${msgRec || msgDraft.audio ? '' : `<label class="btn btn-soft">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="readFileAsAudio(this.files[0], 5, m => { msgDraft.audio = m.dataUrl; render(); })" /></label>`}
             ${msgDraft.audio ? `<audio controls src="${esc(msgDraft.audio)}" style="flex:1 1 200px;"></audio><button type="button" class="btn-danger btn-sm" onclick="msgDraft.audio='';render()" aria-label="حذف التسجيل">🗑️</button>` : ''}
           </div>
           <button type="button" class="btn-gold big-btn" style="width:100%;" ${msgSending || msgRec ? 'disabled' : ''} onclick="sendMessage()">${msgSending ? '⏳ جارٍ الإرسال...' : `📤 إرسال (${to.length === all.length ? 'الكل' : to.length})`}</button>
