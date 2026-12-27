@@ -4209,6 +4209,17 @@
       const groups = [], dayOf = t => new Date(t).toDateString(), groupKey = x => [x.studentId, x.textId, dayOf(x.createdAt), x.status, x.gradedAt || (x.status === 'graded' ? x.id : '')].join('|');
       const byKey = {};
       visibleSubs.slice().sort((a, b) => b.createdAt - a.createdAt).forEach(x => { const k = groupKey(x); if (byKey[k]) byKey[k].push(x); else groups.push(byKey[k] = [x]); });
+      // The teacher has two boxes: what waits for him, and what he has graded. A recitation graded in part is in both,
+      // its graded verses in one and the others in the other
+      const verseMarks = g => g.some(x => (x.marks || []).some(k => k.verses.length));
+      const gradedAtOf = g => g.reduce((m, x) => Math.max(m, x.gradedAt || 0, x.markedAt || 0), 0) || g[0].createdAt;
+      const waitGroups = groups.filter(g => g[0].status === 'pending');
+      const doneAll = isTeacher ? groups.filter(g => g[0].status !== 'pending' || verseMarks(g)).sort((a, b) => gradedAtOf(b) - gradedAtOf(a)) : [];
+      const doneWho = []; // [{ id, name, n }]
+      doneAll.forEach(g => { const w = doneWho.find(x => x.id === g[0].studentId); if (w) w.n++; else doneWho.push({ id: g[0].studentId, name: g[0].studentName, n: 1 }); });
+      if (subWho && !doneWho.some(x => x.id === subWho)) subWho = '';
+      const shown = !isTeacher ? groups : subBox === 'wait' ? waitGroups : doneAll.filter(g => !subWho || g[0].studentId === subWho);
+      const subTab = (id, icon, name, n) => `<button type="button" class="lbox ${subBox === id ? 'on' : ''}" aria-pressed="${subBox === id}" onclick="subBox='${id}';subsShown=15;editSub='';render()"><span>${icon}</span><strong>${name}</strong><small>${n}</small></button>`;
       // which attempt at the same verses on the same day this is
       const tries = x => 1 + visibleSubs.filter(y => y.studentId === x.studentId && y.textId === x.textId && y.verseRange === x.verseRange && y.createdAt < x.createdAt && dayOf(y.createdAt) === dayOf(x.createdAt)).length;
 
@@ -4332,23 +4343,27 @@ ${spans.length ? `
           </div>
         ` : ''}
 
+        ${isTeacher ? `<div class="lboxes" style="grid-template-columns:1fr 1fr;">${subTab('wait', '📥', 'بانتظار التقييم', waitGroups.length)}${subTab('done', '✅', 'ما تم تقييمه', doneAll.length)}</div>` : ''}
         <div class="gold-card">
-          <h3 class="sec-title"><span class="sec-accent"></span>${isTeacher ? 'صندوق التسميعات والتقييم' : 'تسميعاتي وتقييم المعيّد'}</h3>
-          ${isTeacher && notRecitedToday().length ? `
+          <h3 class="sec-title"><span class="sec-accent"></span>${!isTeacher ? 'تسميعاتي وتقييم المعيّد' : subBox === 'wait' ? 'صندوق التسميعات' : 'ما تم تقييمه'}</h3>
+          ${isTeacher && subBox === 'done' && doneWho.length > 1 ? `<div class="chip-row" style="margin-bottom:12px;">${[{ id: '', name: 'الكل', n: doneAll.length }].concat(doneWho).map(x => `<button type="button" class="btn-${subWho === x.id ? 'primary' : 'soft'} btn-sm" aria-pressed="${subWho === x.id}" onclick="subWho='${x.id}';subsShown=15;render()">${esc(x.name)} (${x.n})</button>`).join('')}</div>` : ''}
+          ${isTeacher && subBox === 'wait' && notRecitedToday().length ? `
             <div class="note-warn" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px;">
               <span>لم يسمّع اليوم: ${notRecitedToday().map(x => esc(x.name)).join('، ')}</span>
               <button class="btn-gold btn-sm" onclick="startReminder()">🔔 نبّههم الآن</button>
             </div>` : ''}
           ${isTeacher || !stu ? '' : outbox.filter(x => x.sub.studentId === stu.id).map(x => `
             <div class="note-warn" style="margin-bottom:12px;">⏳ تسميع ${esc((getTextById(x.sub.textId) || {}).shortTitle || '')} ${x.sub.verseRange ? `(${esc(x.sub.verseRange)})` : ''} محفوظ في جهازك، ويُرسل وحده عند عودة الإنترنت والتطبيق مفتوح.</div>`).join('')}
-          ${!visibleSubs.length ? '<p style="color:var(--text-muted); margin:0;">لا توجد تسميعات مرسلة حتى الآن.</p>' : `
+          ${!shown.length ? `<p style="color:var(--text-muted); margin:0;">${!isTeacher || !visibleSubs.length ? 'لا توجد تسميعات مرسلة حتى الآن.' : subBox === 'wait' ? 'قيّمت كل ما وصلك، ولا شيء ينتظر الآن 🌿' : 'لم تقيّم شيئاً بعد.'}</p>` : `
             <div style="display:flex; flex-direction:column; gap:12px;">
-              ${groups.slice(0, subsShown).map(g => {
+              ${shown.slice(0, subsShown).map(g => {
                 const sub = g[0], tx = getTextById(sub.textId), many = g.length > 1, who = state.students.find(x => x.id === sub.studentId);
                 const known = who && tx ? (who.memorized || {})[tx.id] || [] : [], fresh = isTeacher && who && tx ? Array.from(new Set(g.reduce((l, x) => l.concat(versesIn(x)), []))).filter(n => !known.includes(n)).sort((a, b) => a - b) : [], ids = g.map(x => x.id).join(',');
-                const marks = g.reduce((l, x) => l.concat(x.marks || []), []).sort((a, b) => a.at - b.at);
+                const allMarks = g.reduce((l, x) => l.concat(x.marks || []), []).sort((a, b) => a.at - b.at), inWait = isTeacher && subBox === 'wait', part = isTeacher && !inWait && sub.status === 'pending';
+                const marks = inWait ? allMarks.filter(k => !k.verses.length) : part ? allMarks.filter(k => k.verses.length) : allMarks, partly = allMarks.some(k => k.verses.length);
+                const form = isTeacher && !part && (inWait || editSub === sub.id);
                 return `
-                  <div style="border:1.5px solid ${sub.status === 'pending' ? '#e6be6a' : '#b7decb'}; border-radius:12px; padding:14px; background:#fffdf9;">
+                  <div class="sub-card" style="border:1.5px solid ${sub.status === 'pending' && !part ? '#e6be6a' : '#b7decb'}; border-radius:12px; padding:14px; background:#fffdf9;">
                     <div style="display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
                       <div>
                         <strong>${esc(sub.studentName)}</strong> — <span style="color:var(--emerald); font-weight:700;">${esc(tx ? tx.shortTitle : sub.textId ? 'منظومة محذوفة' : 'تسميع')}</span>
@@ -4356,8 +4371,8 @@ ${spans.length ? `
                         ${!many && tries(sub) > 1 ? `<span class="badge badge-muted">المحاولة ${tries(sub)}</span>` : ''}
                         <div style="font-size:12px; color:var(--text-muted);">${formatDateTime(sub.createdAt)}</div>
                       </div>
-                      <span class="badge ${sub.status === 'pending' ? 'badge-gold' : 'badge-emerald'}">
-                        ${sub.status === 'pending' ? (marks.some(k => k.verses.length) ? 'قُيّم بعضه، وبقي بعضه' : 'بانتظار التقييم') : sub.result === 'ok' ? '✓ أتقن، إلى المراجعة' : sub.result === 'again' ? '↻ يعيد المحاولة' : 'تم التقييم ✓'}
+                      <span class="badge ${sub.status === 'pending' && !part ? 'badge-gold' : 'badge-emerald'}">
+                        ${part ? '✓ أتقن بعضه' : sub.status === 'pending' ? (partly ? (inWait ? 'بقي بعضه' : 'قُيّم بعضه، وبقي بعضه') : 'بانتظار التقييم') : sub.result === 'ok' ? '✓ أتقن، إلى المراجعة' : sub.result === 'again' ? '↻ يعيد المحاولة' : 'تم التقييم ✓'}
                       </span>
                     </div>
                     ${g.slice().reverse().map(x => `
@@ -4371,9 +4386,14 @@ ${spans.length ? `
                         ${x.audioId ? `<div style="margin:8px 0;">${mediaPlayerHtml(x.audioId, 'استماع للتسميع')}</div>` : ''}
                       </div>`).join('')}
                     ${marks.map(k => `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>${k.verses && k.verses.length ? `✓ أتقن ${esc(runsText(k.verses))}` : '💬 تعليق المعيّد'}:</strong> ${esc(k.text)}${k.audioId ? `<div style="margin-top:6px;">${mediaPlayerHtml(k.audioId, 'اسمع المعيّد')}</div>` : ''}</div>`).join('')}
-                    ${marks.some(k => k.verses.length) && sub.status === 'pending' ? `<div style="margin-top:8px; color:#8c620b; font-weight:700;">⏳ بقي بلا تقييم: ${esc(runsText(leftOf(g)))}</div>` : ''}
+                    ${partly && sub.status === 'pending' ? `<div style="margin-top:8px; color:#8c620b; font-weight:700;">⏳ ${part ? 'بقي في صندوق التسميعات' : 'بقي بلا تقييم'}: ${esc(runsText(leftOf(g)))}</div>` : ''}
                     ${g.filter(x => x.feedbackAudio || x === sub && x.feedback).slice(0, 1).map(x => `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>تقييم المعيّد:</strong> ${esc(x.feedback || '')}${x.feedbackAudio ? `<div style="margin-top:6px;">${mediaPlayerHtml(x.feedbackAudio, 'اسمع المعيّد')}</div>` : ''}</div>`).join('')}
-                    ${isTeacher ? `
+                    ${isTeacher && !part && !form ? `
+                      <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
+                        <button class="btn-outline btn-sm" onclick="editSub='${sub.id}';render()">✏️ تعديل التقييم</button>
+                        ${many ? '' : `<button class="btn-danger btn-sm" onclick="deleteSubmission('${sub.id}')">🗑️ حذف</button>`}
+                      </div>` : ''}
+                    ${form ? `
                       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
                         <textarea id="fb_${sub.id}" class="grow" rows="2" oninput="growBox(this);fbDraft['${sub.id}']=this.value" data-half placeholder="تقييمك (الفارغ = أحسنت)" style="flex:1 0 100%;" aria-label="تقييم المعيّد">
 ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</textarea>
@@ -4387,7 +4407,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
                             </div>
                           </div>
                           <button class="btn-primary" onclick="gradeSubmission('${sub.id}', '${ids}', 'ok')">إرسال تقييم ما عليه ✓</button>
-                          <button class="btn-outline" onclick="gradeSubmission('${sub.id}', '${ids}', 'again')">↻ ${marks.some(k => k.verses.length) ? 'يعيد ما بقي' : 'يعيد المحاولة'}</button>`
+                          <button class="btn-outline" onclick="gradeSubmission('${sub.id}', '${ids}', 'again')">↻ ${partly ? 'يعيد ما بقي' : 'يعيد المحاولة'}</button>`
                         : `<button class="btn-primary btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}')">حفظ التقييم</button>`}
                         ${sub.status === 'pending' ? `<button class="btn-soft btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}', 'note')">💬 أرسله تعليقاً فقط</button>` : ''}
                         ${state.students.some(x => x.id === sub.studentId && !x.archived) ? `<button class="btn-gold btn-sm" onclick="selectedStudentId='${sub.studentId}'; setTab('map')">⭐ نجومه</button>` : ''}
@@ -4397,8 +4417,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
                   </div>
                 `;
               }).join('')}
-              ${groups.length > subsShown ? `<button class="btn-soft" onclick="subsShown += 20; render()">عرض الأقدم (${groups.length - subsShown})</button>` : ''}
-              ${isTeacher && oldAudios().length ? `<button class="btn-outline btn-sm" style="align-self:center;" onclick="clearOldAudios()">🧹 حذف أصوات التسميعات القديمة (${oldAudios().length})</button>` : ''}
+              ${shown.length > subsShown ? `<button class="btn-soft" onclick="subsShown += 20; render()">عرض الأقدم (${shown.length - subsShown})</button>` : ''}
+              ${isTeacher && subBox === 'done' && oldAudios().length ? `<button class="btn-outline btn-sm" style="align-self:center;" onclick="clearOldAudios()">🧹 حذف أصوات التسميعات القديمة (${oldAudios().length})</button>` : ''}
             </div>
           `}
         </div>
@@ -4588,6 +4608,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     let subsShown = 15;
+    let subBox = 'wait', subWho = '', editSub = ''; // the teacher's box, the student he looks at in the graded one, the assessment being corrected
 
     // Voices of recitations already graded more than a month ago: they only fill the free storage
     function oldAudios() {
@@ -4757,6 +4778,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         x.gradedAt = at;
         if (result) x.result = result;
       });
+      editSub = '';
       (result === 'note' ? [fbDraft, notes] : [ticks, fbDraft, notes]).forEach(o => { delete o[subId]; });
       saveState();
       render();
@@ -8698,6 +8720,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (isRecording && id !== 'recite') toggleRecording(); // the recording is kept, not left running unseen
       const moved = activeTab !== id;
       if (moved && id === 'lessons') lessonBox = 'new';
+      if (moved && id === 'recite') { subBox = 'wait'; subWho = ''; editSub = ''; subsShown = 15; }
       visitTick();
       activeTab = id;
       render();
