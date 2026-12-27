@@ -9875,6 +9875,14 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (news && activeTab === 'activity') render();
     }
 
+    // The last to come in is first; those who did not come keep their usual order at the end
+    function byLastEntry(visits) {
+      const last = {};
+      visits.forEach(v => { last[v.stu] = Math.max(last[v.stu] || 0, v.s); });
+      const all = activeStudents(), at = new Map(all.map((x, i) => [x.id, i]));
+      return all.slice().sort((a, b) => (last[b.id] || 0) - (last[a.id] || 0) || at.get(a.id) - at.get(b.id));
+    }
+
     function renderActivityView() {
       const today = dayKey(serverNow()), day = actDay || today, clock = t => new Date(t).toLocaleTimeString('ar-QA', { hour: 'numeric', minute: '2-digit' });
       const shift = n => { const d = new Date(day + 'T12:00:00'); d.setDate(d.getDate() + n); return dayKey(d.getTime()); };
@@ -9896,14 +9904,14 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         </div>`;
       if (actWeek) {
         const days = Array.from({ length: 7 }, (_, i) => dayKey(serverNow() - i * 864e5)), rows = days.map(visitRows);
-        return head + '<div class="gold-card">' + activeStudents().map(x => {
+        return head + '<div class="gold-card">' + byLastEntry([].concat(...rows)).map(x => {
           const mine = rows.map(l => l.filter(v => v.stu === x.id)), sum = mine.reduce((n, l) => n + l.reduce((k, v) => k + v.a, 0), 0), came = mine.filter(l => l.length).length;
           return `<div class="lesson-row" style="margin-bottom:8px;"><strong>${esc(x.name)}</strong><span>${came ? `${fmtSpent(sum)} <span style="color:var(--text-muted);">في ${came === 1 ? 'يوم واحد' : came === 2 ? 'يومين' : came + ' أيام'}</span>` : '<span style="color:var(--text-muted);">لم يدخل</span>'}</span></div>`;
         }).join('') + '</div>';
       }
       if (!dayVisits[day]) return head + '<div class="gold-card">⏳ جارٍ جلب السجل...</div>';
       const all = visitRows(day);
-      return head + activeStudents().map(x => {
+      return head + byLastEntry(all).map(x => {
         const mine = all.filter(v => v.stu === x.id), on = mine.some(v => v.on), sum = mine.reduce((n, v) => n + v.a, 0);
         return `
           <div class="gold-card">
