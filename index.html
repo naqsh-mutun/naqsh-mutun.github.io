@@ -1512,6 +1512,7 @@
         guardianShields: 0,    // total shields earned in سجل الحراسة
         forgottenNotes: [],    // [{ id, textId, note, date, resolved }]
         payoutHistory: [],     // [{ date, amount, note }]
+        starAdj: {},           // { textId: stars more or fewer than the memorized verses, _: gift stars }
         adjustRiyals: 0,       // teacher's manual correction of the total (+/-)
         teacherNotes: [],      // [{ date, text }]
         lastSeen: null
@@ -2271,10 +2272,22 @@
       return getStudentTrackTexts(stu).reduce((sum, t) => sum + Number(t.verses || 0), 0);
     }
 
+    // Stars are the teacher's to give: by default one a verse, more or fewer as he chooses
+    function starsIn(stu, textId) {
+      return Math.max(0, (((stu.memorized || {})[textId]) || []).length + Number((stu.starAdj || {})[textId] || 0));
+    }
+
+    function putStars(stu, textId, n) { // after any change of the verses, so that n is the exact count
+      const adj = Math.max(0, n) - (((stu.memorized || {})[textId]) || []).length;
+      if (!stu.starAdj) stu.starAdj = {};
+      if (adj) stu.starAdj[textId] = adj; else delete stu.starAdj[textId];
+    }
+
     function getStudentStats(stu) {
       const trackTexts = getStudentTrackTexts(stu);
       const trackIds = new Set(trackTexts.map(t => t.id));
       let totalVerses = 0;
+      let stars = Math.max(0, Number((stu.starAdj || {})._ || 0));
       let completionBonusRiyals = 0;
       let completedCount = 0;
       const riyalRate = Number(state.settings.riyalPerVerse == null ? 1 : state.settings.riyalPerVerse);
@@ -2283,6 +2296,7 @@
       trackTexts.forEach(t => {
         const arr = (stu.memorized && stu.memorized[t.id]) || [];
         totalVerses += arr.length;
+        stars += starsIn(stu, t.id);
         if (stu.completedTexts && stu.completedTexts[t.id] && stu.completedTexts[t.id].doubled) {
           completedCount++;
           // Extra bonus upon completion: (mult - 1) * verses * riyalRate (default 2x => +1 extra riyal per verse)
@@ -2290,7 +2304,7 @@
         }
       });
 
-      const verseRiyals = totalVerses * riyalRate;
+      const verseRiyals = stars * riyalRate;
       const guardianEarned = Number(stu.guardianRiyals || 0);
       const baseEarned = verseRiyals + completionBonusRiyals + guardianEarned;
       const totalEarned = Math.max(0, baseEarned + Number(stu.adjustRiyals || 0));
@@ -2328,7 +2342,7 @@
 
       return {
         totalVerses,
-        stars: totalVerses,
+        stars,
         verseRiyals,
         completionBonusRiyals,
         guardianEarned,
@@ -3019,7 +3033,7 @@
         <div class="student-strip">
           ${activeStudents().map(s => `
             <button class="student-tab ${s.id === selectedStudentId ? 'active' : ''}" onclick="selectStudent('${s.id}')">
-              ${esc(s.name)} <span style="opacity:0.75; font-size:12px;">(${getStudentStats(s).totalVerses}★)</span>
+              ${esc(s.name)} <span style="opacity:0.75; font-size:12px;">(${getStudentStats(s).stars}★)</span>
             </button>
           `).join('')}
         </div>
@@ -3439,7 +3453,9 @@
       if (!stu.memorized[textId]) stu.memorized[textId] = [];
       const idx = stu.memorized[textId].indexOf(verseNum);
       if (idx >= 0) {
+        const had = starsIn(stu, textId);
         stu.memorized[textId].splice(idx, 1);
+        putStars(stu, textId, had - 1);
         clampAdjust(stu);
       } else {
         stu.memorized[textId].push(verseNum);
@@ -3569,7 +3585,7 @@
 
     /* ---------- Teacher control of a student's stars, money and shields ---------- */
     const BALANCE_FIELDS = ['memorized', 'consolidation', 'completedTexts', 'paidRiyals', 'guardianRiyals',
-      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals'];
+      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals', 'starAdj'];
     const balanceUndo = {}; // { studentId: [snapshots] } — until the page is closed
 
     function clampAdjust(stu) {
@@ -3631,23 +3647,18 @@
       const text = getTextById(textId);
       const n = balanceNumber(value);
       if (!text || n === null) { openBalanceModal(stuId, true); return showToast('اكتب رقماً صحيحاً، صفراً أو أكثر'); }
-      const want = Math.min(n, Number(text.verses) || 0);
-      balanceEdit(stuId, stu => {
-        if (!stu.memorized) stu.memorized = {};
-        const arr = (stu.memorized[textId] || []).slice().sort((a, b) => a - b);
-        while (arr.length > want) arr.pop();
-        for (let i = 1; arr.length < want; i++) if (!arr.includes(i)) arr.push(i);
-        stu.memorized[textId] = arr.sort((a, b) => a - b);
-        if (want < text.verses && stu.completedTexts && stu.completedTexts[textId]) {
-          delete stu.completedTexts[textId];
-          showToast(`أُلغي ختم «${text.shortTitle}» ومكافأته لأن نجومه نقصت`);
-        }
-      });
+      balanceEdit(stuId, stu => putStars(stu, textId, n));
+    }
+
+    function setGiftStars(stuId, value) {
+      const n = balanceNumber(value);
+      if (n === null) { openBalanceModal(stuId, true); return showToast('اكتب رقماً صحيحاً، صفراً أو أكثر'); }
+      balanceEdit(stuId, stu => { stu.starAdj = { ...(stu.starAdj || {}), _: n }; });
     }
 
     function clearAllStars(stuId) {
-      balanceEdit(stuId, stu => { stu.memorized = {}; stu.completedTexts = {}; stu.consolidation = {}; });
-      showToast('حُذفت كل النجوم');
+      balanceEdit(stuId, (stu, st) => { stu.starAdj = {}; st.trackTexts.forEach(t => putStars(stu, t.id, 0)); });
+      showToast('حُذفت كل النجوم، وبقيت أبياته المحفوظة');
     }
 
     function setPayout(stuId, i, value) {
@@ -3691,7 +3702,7 @@
         `سيعود «${stu.name}» إلى الصفر: النجوم، وعلامات الختم، وأسبوع التثبيت، والمكسب، والمستحقات، وسجل الصرف، ودروع الحراسة. ويبقى حسابه ودروسه وتسميعاته كما هي.`,
         'نعم، صفّر العدّاد', () => {
           balanceEdit(stuId, x => {
-            x.memorized = {}; x.consolidation = {}; x.completedTexts = {}; x.payoutHistory = [];
+            x.memorized = {}; x.consolidation = {}; x.completedTexts = {}; x.starAdj = {}; x.payoutHistory = [];
             x.paidRiyals = 0; x.guardianRiyals = 0; x.pendingGuardian = 0; x.guardianShields = 0; x.adjustRiyals = 0;
           });
           showToast(`صُفّر عدّاد ${stu.name}`);
@@ -3735,8 +3746,10 @@
         ${over > 0 ? `<div class="note-warn" style="margin-top:10px;">المصروف له أكثر من مكسبه بـ ${over} ${cur}، فلن يظهر له مستحق جديد حتى يكسب أكثر منها. إن أردت البدء من جديد فاحذف الصرف القديم من الأسفل.</div>` : ''}
 
         <h4 class="mini-title">★ النجوم (${st.stars})</h4>
-        ${st.trackTexts.map(t => row(`${esc(t.shortTitle || t.title)} <small>من ${Number(t.verses) || 0}</small>`,
-          ((stu.memorized && stu.memorized[t.id]) || []).length, v => `setStars('${stu.id}','${t.id}',${v})`, Number(t.verses) || 0)).join('')}
+        <p style="margin:0 0 6px; font-size:14px; color:var(--text-muted);">أعطه منها ما شئت، فلا تتغير أبياته المحفوظة. ولتعديل المحفوظ نفسه المس الأبيات في خريطته.</p>
+        ${st.trackTexts.map(t => row(`${esc(t.shortTitle || t.title)} <small>(حفظ ${((stu.memorized && stu.memorized[t.id]) || []).length} من ${Number(t.verses) || 0})</small>`,
+          starsIn(stu, t.id), v => `setStars('${stu.id}','${t.id}',${v})`)).join('')}
+        ${row('🎁 نجوم هدية', Number((stu.starAdj || {})._ || 0), v => `setGiftStars('${stu.id}',${v})`)}
         <button type="button" class="btn-danger btn-sm" style="margin-top:10px;" ${st.stars ? '' : 'disabled'} onclick="clearAllStars('${stu.id}')">🗑️ حذف كل النجوم</button>
 
         <h4 class="mini-title">💵 سجل الصرف (${st.paid} ${cur})</h4>
@@ -4363,6 +4376,7 @@ ${spans.length ? `
                         ${isPlayableAudio(x.audioData) ? `<audio controls src="${esc(x.audioData)}" style="width:100%; margin:8px 0;"></audio>` : ''}
                         ${x.audioId ? `<div style="margin:8px 0;">${mediaPlayerHtml(x.audioId, 'استماع للتسميع')}</div>` : ''}
                       </div>`).join('')}
+                    ${sub.stars ? `<div style="color:#8c620b; font-weight:800; margin-top:8px;">★ ${sub.stars === 1 ? 'نجمة واحدة' : sub.stars === 2 ? 'نجمتان' : sub.stars < 11 ? sub.stars + ' نجوم' : sub.stars + ' نجمة'}</div>` : ''}
                     ${sub.feedback ? `<div style="background:var(--emerald-light); padding:10px 12px; border-radius:10px; margin-top:8px; white-space:pre-line; overflow-wrap:anywhere; line-height:1.8;"><strong>تقييم المعيّد:</strong> ${esc(sub.feedback)}</div>` : ''}
                     ${isTeacher ? `
                       <div style="display:flex; gap:8px; margin-top:10px; flex-wrap:wrap;">
@@ -4371,11 +4385,13 @@ ${esc(sub.feedback || '')}</textarea>
                         ${fresh.length ? `
                           <div style="flex:1 0 100%;">
                             <div style="font-weight:700; font-size:14.5px; margin-bottom:6px;">الأبيات التي أتقنها${fresh.length > 1 ? ' (المس البيت الذي لم يتقنه لتستثنيه)' : ''}:</div>
-                            <div id="pass_${sub.id}" style="display:flex; flex-wrap:wrap; gap:6px;">${fresh.map(n => `<button type="button" class="pass-verse" data-n="${n}" aria-pressed="true" aria-label="البيت ${n}" onclick="this.setAttribute('aria-pressed', this.getAttribute('aria-pressed') !== 'true'); this.parentNode.dataset.touched = '1'">${n}</button>`).join('')}</div>
+                            <div id="pass_${sub.id}" style="display:flex; flex-wrap:wrap; gap:6px;">${fresh.map(n => `<button type="button" class="pass-verse" data-n="${n}" aria-pressed="true" aria-label="البيت ${n}" onclick="passVerse(this, '${sub.id}')">${n}</button>`).join('')}</div>
                           </div>
+                          ${starPicker(sub.id, fresh.length, 'النجوم التي تهديها له')}
                           <button class="btn-primary" onclick="gradeSubmission('${sub.id}', '${ids}', 'ok')">✓ أتقنها، إلى المراجعة</button>
                           <button class="btn-outline" onclick="gradeSubmission('${sub.id}', '${ids}', 'again')">↻ يعيد المحاولة</button>`
-                        : `<button class="btn-primary btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}')">حفظ التقييم</button>`}
+                        : `${who && !who.archived ? starPicker(sub.id, 0, sub.stars ? `أهديته ${sub.stars} ★، وتزيده الآن` : 'نجوم تهديها له إن شئت') : ''}
+                          <button class="btn-primary btn-sm" onclick="gradeSubmission('${sub.id}', '${ids}')">حفظ التقييم</button>`}
                         ${state.students.some(x => x.id === sub.studentId && !x.archived) ? `<button class="btn-gold btn-sm" onclick="selectedStudentId='${sub.studentId}'; setTab('map')">⭐ نجومه</button>` : ''}
                         ${many ? '' : `<button class="btn-danger btn-sm" onclick="deleteSubmission('${sub.id}')">🗑️ حذف</button>`}
                       </div>
@@ -4606,23 +4622,54 @@ ${esc(sub.feedback || '')}</textarea>
       el.style.height = el.scrollHeight + el.offsetHeight - el.clientHeight + 'px';
     }
 
+    function starPicker(id, n, label) {
+      return `
+        <div style="flex:1 0 100%; display:flex; align-items:center; flex-wrap:wrap; gap:8px;">
+          <span style="font-weight:700; font-size:14.5px;">★ ${label}:</span>
+          <span class="bal-ctl">
+            <button type="button" class="btn-soft bal-btn" aria-label="إنقاص نجمة" onclick="stepStars('${id}', -1)">−</button>
+            <input id="st_${id}" class="bal-inp" type="text" inputmode="numeric" value="${n}" aria-label="عدد النجوم" onfocus="this.select()" oninput="this.dataset.touched = '1'" />
+            <button type="button" class="btn-soft bal-btn" aria-label="زيادة نجمة" onclick="stepStars('${id}', 1)">+</button>
+          </span>
+        </div>`;
+    }
+
+    function stepStars(id, d) {
+      const inp = document.getElementById('st_' + id);
+      inp.value = Math.max(0, (balanceNumber(inp.value) || 0) + d);
+      inp.dataset.touched = '1';
+    }
+
+    function passVerse(btn, id) {
+      btn.setAttribute('aria-pressed', btn.getAttribute('aria-pressed') !== 'true');
+      btn.parentNode.dataset.touched = '1';
+      const inp = document.getElementById('st_' + id); // follows the verses until he sets it himself
+      if (!inp.dataset.touched) inp.value = btn.parentNode.querySelectorAll('[aria-pressed="true"]').length;
+    }
+
     function gradeSubmission(subId, ids = subId, result = '') {
       const inp = document.getElementById('fb_' + subId), all = ids.split(','), list = state.submissions.filter(x => all.includes(x.id));
       if (!list.length || !inp) return;
       const at = Date.now(), stu = state.students.find(x => x.id === list[0].studentId), t = getTextById(list[0].textId);
-      let told = 'تم حفظ التقييم للطالب';
+      const starInp = document.getElementById('st_' + subId), gift = starInp && result !== 'again' ? balanceNumber(starInp.value) : 0;
+      if (gift === null) return showToast('اكتب عدد النجوم رقماً، صفراً أو أكثر');
+      const had = stu && t ? starsIn(stu, t.id) : 0, inTrack = !!(stu && t && getStudentTrackTexts(stu).some(x => x.id === t.id));
+      let told = 'تم حفظ التقييم للطالب' + (gift ? ` ★${gift}` : '');
       if (result === 'ok' && stu && t) {
         const picked = Array.from(document.querySelectorAll(`#pass_${subId} [aria-pressed="true"]`)).map(b => Number(b.dataset.n));
         if (!picked.length) return showToast('اختر الأبيات التي أتقنها، أو اضغط «يعيد المحاولة».');
         const set = new Set([...((stu.memorized || {})[t.id] || []), ...picked]);
         stu.memorized[t.id] = Array.from(set).sort((a, b) => a - b);
-        told = set.size >= Number(t.verses) ? `أتمّ ${stu.name} «${t.shortTitle || t.title}»! بقي اختباره كاملاً ثم اعتماد الختم.` : `انتقلت إلى مراجعة ${stu.name}، ونالت نجومها ★${picked.length}`;
+        told = set.size >= Number(t.verses) ? `أتمّ ${stu.name} «${t.shortTitle || t.title}»! بقي اختباره كاملاً ثم اعتماد الختم.` : `انتقلت إلى مراجعة ${stu.name}، وأهديته ★${gift}`;
       }
+      if (stu && inTrack) { if (gift || result === 'ok') putStars(stu, t.id, had + gift); }
+      else if (stu && gift) stu.starAdj = { ...(stu.starAdj || {}), _: Number((stu.starAdj || {})._ || 0) + gift };
       list.forEach(x => {
         x.feedback = inp.value.trim() || (result === 'again' ? 'أحسنت المحاولة، أعد تسميعها حتى تتقنها.' : 'أحسنت وبارك الله فيك!');
         x.status = 'graded';
         x.gradedAt = at;
         if (result) x.result = result;
+        if (gift && x === list[0]) x.stars = Number(x.stars || 0) + gift;
       });
       saveState();
       render();
@@ -5021,7 +5068,7 @@ ${esc(sub.feedback || '')}</textarea>
             ${myStats ? `
               <div class="badge" style="background:${myStats.rank.color}; color:#fff; font-size:15px; padding:7px 16px; margin-top:10px; white-space:normal;">
                 ${myStats.rank.key === 'none' && firstLevel
-                  ? `معك ${myStats.totalVerses} ★ — احفظ ${Math.max(0, firstLevel.min - myStats.totalVerses)} أبيات أخرى لتصل إلى «${esc(firstLevel.title)}»`
+                  ? `حفظت ${versesCount(myStats.totalVerses)} — احفظ ${Math.max(0, firstLevel.min - myStats.totalVerses)} أبيات أخرى لتصل إلى «${esc(firstLevel.title)}»`
                   : `لقبك الآن: ${esc(myStats.rank.title)}`}
               </div>
             ` : ''}
@@ -5225,7 +5272,7 @@ ${esc(sub.feedback || '')}</textarea>
     function sortStudents(by) {
       const list = activeStudents().slice();
       if (by === 'name') list.sort((a, b) => String(a.name).localeCompare(String(b.name), 'ar'));
-      if (by === 'stars') list.sort((a, b) => getStudentStats(b).totalVerses - getStudentStats(a).totalVerses);
+      if (by === 'stars') list.sort((a, b) => getStudentStats(b).stars - getStudentStats(a).stars);
       if (by === 'track') list.sort((a, b) => (a.trackType !== 'junior') - (b.trackType !== 'junior'));
       orderStudents(list);
     }
@@ -5398,7 +5445,7 @@ ${esc(sub.feedback || '')}</textarea>
                         ${s.trackType === 'junior' ? 'الصغار' : 'الكبار'} (${st.trackTotal} بيتاً)
                       </td>
                       <td data-l="الورد">${['', 'بيت واحد', 'بيتان'][s.dailyTarget] || s.dailyTarget + ' أبيات'}</td>
-                      <td data-l="المحفوظ">${st.totalVerses} ★</td>
+                      <td data-l="المحفوظ">${versesCount(st.totalVerses)} · ${st.stars} ★</td>
                       <td class="wide">
                         <div style="display:flex; gap:6px; flex-wrap:wrap;">
                           <button class="btn-soft btn-sm" onclick="copyStudentCreds('${s.id}')">📋 نسخ الدخول</button>
@@ -5964,7 +6011,7 @@ ${esc(sub.feedback || '')}</textarea>
       if (!session || session.role !== 'teacher') return;
       if (!cloudReady || !cloudConnected) return showToast('تأكد من اتصال الإنترنت ثم أعد المحاولة.');
       state.students.forEach(x => Object.assign(x, {
-        memorized: {}, consolidation: {}, completedTexts: {}, payoutHistory: [], forgottenNotes: [],
+        memorized: {}, consolidation: {}, completedTexts: {}, starAdj: {}, payoutHistory: [], forgottenNotes: [],
         paidRiyals: 0, guardianRiyals: 0, pendingGuardian: 0, guardianShields: 0, adjustRiyals: 0
       }));
       Object.keys(balanceUndo).forEach(k => delete balanceUndo[k]);
