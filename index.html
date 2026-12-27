@@ -5945,6 +5945,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
 
             <hr style="border:none; border-top:1px solid #eee4cf; margin:18px 0;" />
             <h4 style="margin:0 0 8px; color:var(--emerald);">النسخ الاحتياطي ونقل البيانات</h4>
+            <p id="copyNote" style="margin:0 0 8px; font-size:14px; line-height:1.8; color:var(--text-muted);">${copyNote()}</p>
+            <button class="btn-primary btn-sm" style="margin-bottom:8px;" onclick="openCopies()">🗂️ النسخ المحفوظة تلقائياً</button>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
               <button class="btn-gold btn-sm" onclick="openBringBack()">↩️ استرجاع بيانات حلقة سابقة</button>
               <button class="btn-outline btn-sm" onclick="exportBackup()">⬇️ تصدير نسخة احتياطية (JSON)</button>
@@ -6060,6 +6062,13 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         const at = k => rtdbBase() + '/hurras_alkanz/' + k + '/presence.json', got = await fetch(at(oldKey), { cache: 'no-store' }), old = oldKey && got.ok ? await got.json() : null;
         if (old) await fetch(at(newKey), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(old) });
         if (oldKey) fetch(at(oldKey), { method: 'DELETE' }).catch(() => {});
+      } catch (e) {}
+      try { // and the kept copies
+        const got = oldKey ? await fetch(backupUrl('', oldKey), { cache: 'no-store' }) : null, old = got && got.ok ? await got.json() : null;
+        if (old) {
+          const w = await fetch(backupUrl('', newKey), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(old) });
+          if (w.ok) fetch(backupUrl('', oldKey), { method: 'DELETE' }).catch(() => {});
+        }
       } catch (e) {}
       setClassKey(newKey);
       syncSeen = nowTs;
@@ -6319,6 +6328,144 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     // A device without the class key: paste any old class link (or its key), or open a backup file
+    /* ---------- Copies that keep themselves ----------
+       Once a day, when the teacher opens the app, the whole class data is copied to backup/doc/<id> (with a light list in
+       backup/idx) and to this device. The newest 7 stay, then one a week for 8 weeks, counted by the copies themselves and
+       not by the calendar, so a long absence never empties the list. Copies made before a restore: the last 3. */
+    const backupUrl = (path, key) => rtdbBase() + '/hurras_alkanz/' + (key || getClassKey()) + '/backup' + (path ? '/' + path : '') + '.json';
+    let copyDb = null, copyBusy = false, copyDay = '', copyRetry = 0;
+
+    function copyDo(mode, work) {
+      copyDb = copyDb || new Promise((done, fail) => {
+        const q = indexedDB.open('naqsh-backup', 1);
+        q.onupgradeneeded = () => q.result.createObjectStore('copies');
+        q.onsuccess = () => done(q.result);
+        q.onerror = () => { copyDb = null; fail(q.error); };
+      });
+      return copyDb.then(db => new Promise((done, fail) => {
+        const t = db.transaction('copies', mode), q = work(t.objectStore('copies'));
+        t.oncomplete = () => done(q && q.result);
+        t.onerror = t.onabort = () => fail(t.error);
+      }));
+    }
+
+    function copyInfo() { // what the list shows, without opening the copy
+      return { at: serverNow(), students: activeStudents().length, stars: activeStudents().reduce((n, x) => n + getStudentStats(x).stars, 0) };
+    }
+
+    function copiesToDrop(ids) {
+      const week = id => Math.floor((Date.parse(id + 'T00:00:00Z') / 864e5 + 4) / 7); // weeks begin on Sunday
+      const days = ids.filter(x => /^\d{4}-\d\d-\d\d$/.test(x)).sort().reverse(), before = ids.filter(x => x[0] === 'r').sort().reverse();
+      const keep = days.slice(0, 7), weeks = [];
+      days.slice(7).forEach(x => { if (weeks.length < 8 && !weeks.includes(week(x)) && !keep.some(k => week(k) === week(x))) { weeks.push(week(x)); keep.push(x); } });
+      return days.filter(x => !keep.includes(x)).concat(before.slice(3));
+    }
+
+    async function cloudCopies() { // { id: info }
+      const res = await fetch(backupUrl('idx') + '?t=' + Date.now(), { cache: 'no-store' });
+      if (!res.ok) throw new Error('idx');
+      return (await res.json()) || {};
+    }
+
+    async function localCopies() {
+      const ids = await copyDo('readonly', o => o.getAllKeys()), all = await copyDo('readonly', o => o.getAll()), out = {};
+      ids.forEach((id, i) => { out[id] = all[i].info; });
+      return out;
+    }
+
+    // Saves a copy in both places; tells where it was really kept
+    async function keepCopy(id) {
+      const info = copyInfo(), payload = JSON.stringify(state), put = (path, v) => fetch(backupUrl(path), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(v) });
+      let cloud = false, here = false;
+      try {
+        const have = await cloudCopies();
+        if (have[id]) cloud = true;
+        else if ((await put('doc/' + id, { payload })).ok && (await put('idx/' + id, info)).ok) { // the list last: it names only what is whole
+          cloud = true;
+          copiesToDrop(Object.keys(have).concat(id)).forEach(x => ['idx/', 'doc/'].forEach(k => fetch(backupUrl(k + x), { method: 'DELETE' }).catch(() => {})));
+        }
+      } catch (e) {}
+      try {
+        const have = await localCopies();
+        if (!have[id]) await copyDo('readwrite', o => o.put({ info, payload }, id));
+        here = true;
+        const old = copiesToDrop(Object.keys(have).concat(have[id] ? [] : id));
+        if (old.length) await copyDo('readwrite', o => { old.forEach(x => o.delete(x)); });
+      } catch (e) {}
+      return { cloud, here };
+    }
+
+    async function dailyCopy() {
+      const day = dayKey(serverNow());
+      if (copyBusy || copyDay === day || Date.now() < copyRetry || !session || session.role !== 'teacher' || !cloudReady || !cloudConnected || classMoved || textEdit || !getClassKey() || !state.students.length) return;
+      copyBusy = true;
+      const done = await keepCopy(day);
+      copyBusy = false;
+      if (done.cloud) { copyDay = day; safeStorageSet('naqsh_copy_at', JSON.stringify({ day, here: done.here })); const el = document.getElementById('copyNote'); if (el) el.innerHTML = copyNote(); }
+      else copyRetry = Date.now() + 5 * 60000;
+    }
+
+    function copyNote() {
+      let last = null;
+      try { last = JSON.parse(safeStorageGet('naqsh_copy_at') || 'null'); } catch (e) {}
+      return last && last.day === dayKey(serverNow()) ? `✓ حُفظت نسخة اليوم وحدها في السحابة${last.here ? ' وفي هذا الجهاز' : ''}.` : 'تُحفظ نسخة كل يوم وحدها عند فتحك التطبيق متصلاً بالإنترنت.';
+    }
+
+    async function openCopies() {
+      const head = `
+        <div class="modal-head">
+          <h3 class="sec-title" style="margin:0;">🗂️ النسخ المحفوظة</h3>
+          <button class="btn-soft btn-sm" onclick="closeModal()" aria-label="إغلاق">✕</button>
+        </div>`;
+      openModal(head + '<p id="copiesWait" style="margin:0;">⏳ جارٍ جلب النسخ...</p>');
+      let cloud = null, here = {};
+      try { here = await localCopies(); } catch (e) {}
+      try { cloud = await cloudCopies(); } catch (e) {}
+      if (!document.getElementById('copiesWait')) return; // closed meanwhile
+      const ids = Array.from(new Set(Object.keys(cloud || {}).concat(Object.keys(here)))), info = id => (cloud || {})[id] || here[id];
+      ids.sort((a, b) => info(b).at - info(a).at);
+      const today = dayKey(serverNow());
+      openModal(`${head}
+        <p style="margin:0 0 10px; font-size:14px; line-height:1.8; color:var(--text-muted);">آخر 7 نسخ يومية، ثم نسخة من كل أسبوع لشهرين. تشمل كل البيانات عدا ملفات الأصوات.</p>
+        ${cloud ? '' : '<div class="note-warn">تعذّر الوصول إلى نسخ السحابة، وهذه نسخ هذا الجهاز وحدها. تأكد من الإنترنت.</div>'}
+        ${ids.length ? ids.map(id => { const x = info(id); return `
+          <div class="lesson-row" style="margin-bottom:8px;">
+            <div class="lr-main">
+              <strong>${id[0] === 'r' ? '↩️ قبل الاسترجاع: ' : ''}${id === today ? 'اليوم' : new Date(x.at).toLocaleDateString('ar-QA', { weekday: 'long', day: 'numeric', month: 'long' })}، ${new Date(x.at).toLocaleTimeString('ar-QA', { hour: 'numeric', minute: '2-digit' })}</strong>
+              <div style="font-size:13.5px; color:var(--text-muted);">الطلاب: ${Number(x.students) || 0} · النجوم: ${Number(x.stars) || 0}</div>
+              <div style="font-size:13px; color:var(--text-muted);">${[(cloud || {})[id] ? '☁️ السحابة' : '', here[id] ? '📱 هذا الجهاز' : ''].filter(Boolean).join(' · ')}</div>
+            </div>
+            <div class="lr-actions"><button type="button" class="btn-outline btn-sm" onclick="restoreCopy('${esc(id)}')">↩️ استرجاع</button></div>
+          </div>`; }).join('') : '<p style="margin:0;">لم تُحفظ نسخة بعد.</p>'}
+      `);
+    }
+
+    async function readCopy(id) {
+      try { const x = await copyDo('readonly', o => o.get(id)); if (x && x.payload) return JSON.parse(x.payload); } catch (e) {}
+      try {
+        const res = await fetch(backupUrl('doc/' + id), { cache: 'no-store' }), x = res.ok ? await res.json() : null;
+        if (x && x.payload) return JSON.parse(x.payload);
+      } catch (e) {}
+      return null;
+    }
+
+    async function restoreCopy(id) {
+      const old = await readCopy(id);
+      if (!old || !old.students || !old.settings) return showToast('تعذّر فتح هذه النسخة، تأكد من اتصال الإنترنت.');
+      const n = old.students.filter(x => !x.archived).length;
+      askConfirm('استرجاع نسخة', `ترجع بيانات الحلقة كلها إلى هذه النسخة (الطلاب: ${n}) على جميع الأجهزة، ومنها النجوم والأرصدة والتقييمات وكلمات السر. وما استجدّ بعدها يزول. وقبل ذلك تُحفظ نسخة من الوضع الحالي لترجع إليها إن شئت.`, 'نعم، استرجعها', async () => {
+        showToast('⏳ جارٍ الاسترجاع...');
+        await pullFromRtdb(); // the newest work of the other devices goes into the safety copy
+        if (!cloudConnected) return showToast('لم يُسترجع شيء؛ يحتاج الاسترجاع إلى الإنترنت.');
+        const safe = await keepCopy('r' + Date.now());
+        if (!safe.cloud && !safe.here) return showToast('لم يُسترجع شيء؛ تعذّر حفظ الوضع الحالي أولاً.');
+        state = normalizeState(old);
+        saveState();
+        render();
+        showToast('رجعت النسخة. وإن ندمت فالوضع السابق محفوظ في القائمة نفسها.');
+      });
+    }
+
     function openBringBack() {
       openModal(`
         <div class="modal-head">
@@ -9927,7 +10074,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       pullVisits();
       pullGame();
       let n = 0;
-      setInterval(() => { visitTick(); if (++n % 3 === 0 || (session && session.role === 'teacher' && !visitsLoaded)) pullVisits(); }, 5000);
+      setInterval(() => { dailyCopy(); visitTick(); if (++n % 3 === 0 || (session && session.role === 'teacher' && !visitsLoaded)) pullVisits(); }, 5000);
       document.addEventListener('visibilitychange', () => { if (document.hidden) visitPause(); else { visitTick(); syncClock(); pullVisits(); pullGame(); } });
       window.addEventListener('pagehide', visitPause);
     }
