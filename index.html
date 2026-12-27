@@ -5863,7 +5863,6 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     ===================================================================== */
     function renderSettingsView() {
       const cfg = state.settings;
-      const edits = Object.keys(state.textEdits || {}).length;
       return `
         <div class="gold-card" data-noedit style="background:#fff9eb;">
           <h3 class="sec-title"><span class="sec-accent"></span>✏️ تعديل كل ما في التطبيق</h3>
@@ -5874,7 +5873,6 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
             <button class="btn-outline btn-sm" onclick="openRanksModal()">🏆 الألقاب</button>
             <button class="btn-outline btn-sm" onclick="openRulesModal()">📜 القوانين</button>
             <button class="btn-outline btn-sm" onclick="setTab('plan')">📚 المتون والمسارات</button>
-            ${edits || state.tiles || state.tileOrder ? `<button class="btn-danger btn-sm" onclick="resetAllTexts()">↺ إرجاع النصوص والمربعات الأصلية</button>` : ''}
           </div>
         </div>
 
@@ -9267,15 +9265,6 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       const box = document.getElementById('textBox');
       box.classList.remove('open');
       box.innerHTML = '';
-    }
-
-    function resetAllTexts() {
-      askConfirm('إرجاع النصوص الأصلية', 'ستعود كل النصوص والمربعات التي غيّرتها إلى أصلها. ولا يتأثر شيء من بيانات الطلاب والمتون والألقاب والقوانين. هل تريد ذلك؟', 'نعم، أرجعها', () => {
-        state.textEdits = {};
-        delete state.tiles;
-        delete state.tileOrder;
-        finishBox('عادت النصوص الأصلية');
-      });
     }
 
     function openWeekModal() {
