@@ -3,7 +3,7 @@
 import { DurableObject } from 'cloudflare:workers';
 
 const HOME = 'https://naqsh-mutun.github.io';
-const PUSH_HOSTS = /(^|\.)(fcm\.googleapis\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
+const PUSH_HOSTS = /(^|\.)(googleapis\.com|google\.com|samsungosp\.com|samsungapps\.com|samsung\.com|push\.apple\.com|push\.services\.mozilla\.com|notify\.windows\.com)$/;
 const enc = new TextEncoder();
 const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const un64 = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
@@ -69,7 +69,7 @@ export class Room extends DurableObject {
       good = (u.protocol === 'https:' && PUSH_HOSTS.test(host)) || (this.env.TEST_PUSH && u.origin === this.env.TEST_PUSH);
       good = good && sub.endpoint.length < 2000 && un64(sub.p256dh).length === 65 && un64(sub.auth).length === 16;
     } catch (e) { good = false; }
-    if (!good || !word(dev) || !word(who)) return { ok: false };
+    if (!good || !word(dev) || !word(who)) { console.log('join refused', host); return { ok: false, why: text(host, 80) || 'sub' }; }
     const all = await this.db.list({ prefix: 'dev:' });
     for (const [k, v] of all) if (v.sub.endpoint === sub.endpoint && k !== 'dev:' + dev) await this.db.delete(k);
     if (all.size >= 60 && !all.has('dev:' + dev)) { // the longest unused gives its place

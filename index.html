@@ -2678,7 +2678,7 @@
        A small server of the teacher's own (server/) sends them. It is reached by a hash of the class key, never the key.
        With no address here, nothing of this appears or runs. */
     let PUSH_URL = 'https://naqsh-server.azee711z5.workers.dev';
-    let pushBusy = false, pushWait = 0, pushWho = null;
+    let pushRun = null, pushWait = 0, pushWho = null, pushWhy = ''; // pushWhy: at which step it stopped
     const pushCan = () => !!(PUSH_URL && IS_WEB_LINK && 'serviceWorker' in navigator && window.PushManager && window.Notification && window.crypto && crypto.subtle);
 
     async function pushRoom(key) {
@@ -2718,27 +2718,35 @@
     }
 
     // This device tells the server whose it is. Repeated only when something has changed, and once in three days
-    async function pushSync(loud) {
-      if (pushBusy || !session || !getClassKey() || !pushCan() || Notification.permission !== 'granted' || (!loud && Date.now() < pushWait)) return false;
-      const who = session.role === 'teacher' ? 'teacher' : session.studentId, key = getClassKey(), mark = [who, key, Math.floor(Date.now() / (3 * 864e5))].join('|');
-      if (!loud && safeStorageGet('naqsh_push_mark') === mark) return true;
-      pushBusy = true;
-      let ok = false;
-      try {
-        const reg = await navigator.serviceWorker.ready, k = await pushCall({ do: 'key' });
-        if (k && k.key) {
-          const raw = Uint8Array.from(atob(k.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
-          let sub = await reg.pushManager.getSubscription();
-          if (sub && safeStorageGet('naqsh_push_key') !== k.key) { await sub.unsubscribe(); sub = null; }
-          if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
-          safeStorageSet('naqsh_push_key', k.key);
-          const j = sub.toJSON(), res = await pushCall({ do: 'join', dev: pushDevice(), who, sub: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } });
-          ok = !!(res && res.ok);
-        }
-      } catch (e) {}
-      pushBusy = false;
-      if (ok) safeStorageSet('naqsh_push_mark', mark); else pushWait = Date.now() + 10 * 60000;
-      return ok;
+    const pushMark = () => [session.role === 'teacher' ? 'teacher' : session.studentId, getClassKey(), Math.floor(Date.now() / (3 * 864e5))].join('|');
+
+    function pushSync(loud) {
+      if (pushRun) return pushRun; // already on its way
+      if (!session || !getClassKey() || !pushCan() || Notification.permission !== 'granted' || (!loud && Date.now() < pushWait)) return Promise.resolve(false);
+      if (!loud && safeStorageGet('naqsh_push_mark') === pushMark()) return Promise.resolve(true);
+      const before = pushWhy;
+      pushRun = pushJoin().then(() => { pushWhy = ''; return true; }, e => { pushWhy = String((e && (e.step || e.name)) || 'x'); pushWait = Date.now() + 10 * 60000; return false; });
+      pushRun.then(() => { pushRun = null; if (pushWhy !== before && activeTab === 'home') softRender(); });
+      return pushRun;
+    }
+
+    async function pushJoin() {
+      const mark = pushMark(), who = mark.split('|')[0], stop = step => { const e = new Error(step); e.step = step; return e; };
+      const soon = (p, ms, step) => Promise.race([p, new Promise((ok, no) => setTimeout(() => no(stop(step)), ms))]);
+      navigator.serviceWorker.register('sw.js').catch(() => {});
+      const reg = await soon(navigator.serviceWorker.ready, 15000, 'worker'), k = await pushCall({ do: 'key' });
+      if (!k || !k.key) throw stop('server');
+      const raw = Uint8Array.from(atob(k.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+      let sub = await reg.pushManager.getSubscription();
+      if (sub && safeStorageGet('naqsh_push_key') !== k.key) { await sub.unsubscribe(); sub = null; }
+      if (!sub) {
+        try { sub = await soon(reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw }), 30000, 'slow'); }
+        catch (e) { throw stop('subscribe-' + (e.step || e.name || '') + ' ' + String(e.message || '').slice(0, 90)); }
+      }
+      safeStorageSet('naqsh_push_key', k.key);
+      const j = sub.toJSON(), res = await pushCall({ do: 'join', dev: pushDevice(), who, sub: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } });
+      if (!res || !res.ok) throw stop('join ' + ((res && res.why) || ''));
+      safeStorageSet('naqsh_push_mark', mark);
     }
 
     // What the server must know from the teacher: the daily reminder, and what was scheduled before it existed
@@ -2765,11 +2773,11 @@
     async function pushEnable() {
       let p = 'denied';
       try { p = await Notification.requestPermission(); } catch (e) {}
-      if (p !== 'granted') { render(); return showToast(p === 'denied' ? 'التنبيهات ممنوعة في هذا الجهاز. اسمح بها لتطبيق نقش من إعدادات الجهاز.' : 'لم تُفعّل التنبيهات.'); }
+      if (p !== 'granted') { render(); return showToast(p === 'denied' ? 'التنبيهات ممنوعة في هذا الجهاز.' : 'لم تُفعّل التنبيهات.'); }
       showToast('⏳ جارٍ التفعيل...');
       const ok = await pushSync(true);
       render();
-      showToast(ok ? 'فُعّلت التنبيهات في هذا الجهاز ✓' : 'تعذّر التفعيل الآن، ويُعاد وحده بعد قليل.');
+      showToast(ok ? 'فُعّلت التنبيهات في هذا الجهاز ✓' : 'لم يكتمل التفعيل. السبب مكتوب في أعلى الصفحة الرئيسية.');
     }
 
     function pushLater() {
@@ -2780,6 +2788,12 @@
     function pushCard() { // on the first page, until it is on
       if (!PUSH_URL || !IS_WEB_LINK || Number(safeStorageGet('naqsh_push_later') || 0) > Date.now()) return '';
       const ios = ENV.isIOS && /(?:OS |Version\/)(\d+)[._](\d+)/.exec(navigator.userAgent), install = ios && !ENV.standalone && Number(ios[1]) * 100 + Number(ios[2]) >= 1604;
+      const box = (say, btn) => `
+        <div class="note-warn" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0;">
+          <span style="line-height:1.8;">${say}</span><span style="display:flex; gap:8px;">${btn}<button type="button" class="btn-soft btn-sm" onclick="pushLater()">لاحقاً</button></span>
+        </div>`;
+      if (!install && pushCan() && Notification.permission === 'denied') return box('🔕 التنبيهات ممنوعة لنقش في هذا الجهاز. افتح إعدادات الجهاز ← التطبيقات ← «نقش» (أو المتصفح الذي ثبّته منه) ← الإشعارات، واسمح بها، ثم افتح التطبيق من جديد.', '');
+      if (!install && pushCan() && Notification.permission === 'granted' && pushWhy) return box(`🔔 لم يكتمل تفعيل التنبيهات في هذا الجهاز.<br><small dir="ltr" style="display:inline-block; overflow-wrap:anywhere;">${esc(pushWhy)}</small>`, '<button type="button" class="btn-gold btn-sm" onclick="pushEnable()">أعد المحاولة</button>');
       if (!install && (!pushCan() || Notification.permission !== 'default')) return '';
       const what = session.role === 'teacher' ? 'ليصلك تسميع أبنائك والتطبيق مغلق.' : 'ليصلك درسك ورسائل المعيّد والتطبيق مغلق.';
       return `
