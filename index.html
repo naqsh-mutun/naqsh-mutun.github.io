@@ -9669,7 +9669,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
           <h3 class="sec-title"><span class="sec-accent"></span>📣 إرسال تنبيه أو رسالة</h3>
           <div class="field-label">إلى من؟</div>
           <div class="chip-row">
-            ${chip(to.length === all.length, 'msgDraft.to=null;render()', '👥 الكل')}
+            ${chip(to.length === all.length, `msgDraft.to=${to.length === all.length ? '[]' : 'null'};render()`, (to.length === all.length ? '✓ ' : '') + 'الكل')}
             ${late.length && late.length < all.length ? chip(false, 'msgDraft.to=notRecitedToday().map(x=>x.id);render()', `⏰ من لم يسمّع اليوم (${late.length})`) : ''}
           </div>
           <div class="chip-row">${all.map(x => chip(to.includes(x), `toggleTarget('${x.id}')`, (to.includes(x) ? '✓ ' : '') + esc(x.name))).join('')}</div>
@@ -9685,7 +9685,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
             ${msgRec || msgDraft.audio ? '' : `<label class="btn btn-soft">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="readFileAsAudio(this.files[0], 5, m => { msgDraft.audio = m.dataUrl; render(); })" /></label>`}
             ${msgDraft.audio ? `<audio controls src="${esc(msgDraft.audio)}" style="flex:1 1 200px;"></audio><button type="button" class="btn-danger btn-sm" onclick="msgDraft.audio='';render()" aria-label="حذف التسجيل">🗑️</button>` : ''}
           </div>
-          <button type="button" class="btn-gold big-btn" style="width:100%;" ${msgSending || msgRec ? 'disabled' : ''} onclick="sendMessage()">${msgSending ? '⏳ جارٍ الإرسال...' : `📤 إرسال (${to.length === all.length ? 'الكل' : to.length})`}</button>
+          <button type="button" class="btn-gold big-btn" style="width:100%;" ${msgSending || msgRec || !to.length ? 'disabled' : ''} onclick="sendMessage()">${msgSending ? '⏳ جارٍ الإرسال...' : `${to.length ? `📤 إرسال (${to.length === all.length ? 'الكل' : to.length})` : 'اختر من تُرسل إليه'}`}</button>
           <button type="button" class="btn-soft" style="width:100%; margin-top:8px;" onclick="sendByWhatsapp()">💬 إرسال النص عبر واتساب</button>
           <p style="margin:10px 0 0; font-size:13.5px; color:var(--text-muted);">تظهر الرسالة للطالب فوراً إن كان التطبيق مفتوحاً، وإلا فعند فتحه. وإن أردت أن تصل والتطبيق مغلق فأرسلها عبر واتساب.</p>
         </div>
@@ -9834,7 +9834,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     function sendByWhatsapp() {
       const text = msgDraft.text.trim();
       if (!text) return showToast('اكتب الرسالة أولاً.');
-      const names = msgDraft.to ? draftTargets().map(x => x.name).join('، ') + ':\n' : '';
+      const names = msgDraft.to && draftTargets().length ? draftTargets().map(x => x.name).join('، ') + ':\n' : '';
       window.open('https://wa.me/?text=' + encodeURIComponent(names + text + '\n' + appUrl().split('?')[0]), '_blank', 'noopener');
     }
 
