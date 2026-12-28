@@ -2770,13 +2770,40 @@
     }
 
     async function pushEnable() {
+      // An app installed from Samsung's browser never shows the question and never answers it: only Chrome's does
+      if (Notification.permission === 'default' && ENV.standalone && /SamsungBrowser/i.test(navigator.userAgent)) return pushByChrome();
       let p = 'denied';
+      const guide = setTimeout(() => { if (Notification.permission === 'default') pushByChrome(true); }, 7000);
       try { p = await Notification.requestPermission(); } catch (e) {}
+      clearTimeout(guide);
+      if (p === 'granted' && document.getElementById('pushGuide')) closeModal();
       if (p !== 'granted') { render(); return showToast(p === 'denied' ? 'التنبيهات ممنوعة في هذا الجهاز.' : 'لم تُفعّل التنبيهات.'); }
       showToast('⏳ جارٍ التفعيل...');
       const ok = await pushSync(true);
       render();
       showToast(ok ? 'فُعّلت التنبيهات في هذا الجهاز ✓' : 'لم يكتمل التفعيل. السبب مكتوب في أعلى الصفحة الرئيسية.');
+    }
+
+    function pushByChrome(waited) {
+      const n = outbox.length;
+      openModal(`
+        <div id="pushGuide" class="modal-head">
+          <h3 class="sec-title" style="margin:0;">🔔 التنبيهات تحتاج إلى Chrome</h3>
+          <button class="btn-soft btn-sm" onclick="closeModal()" aria-label="إغلاق">✕</button>
+        </div>
+        <p style="line-height:1.9; margin:0 0 10px;">${waited ? 'لم يُظهر الجهاز سؤال السماح. إن ظهر لك الآن فاضغط «السماح»، وإلا فثبّت «نقش» من Google Chrome:' : '«نقش» هنا مثبّت من متصفح سامسونج، وهو لا يُظهر سؤال السماح للتطبيقات المثبّتة. ثبّته من Google Chrome:'}</p>
+        ${n ? `<div class="note-warn">عندك ${n === 1 ? 'تسميع لم يُرسل' : 'تسميعات لم تُرسل'} بعد. اتصل بالإنترنت وانتظر حتى يصل قبل أن تحذف هذه النسخة.</div>` : ''}
+        <ol class="help-steps">
+          <li>اضغط الزر، فيفتح «نقش» في Chrome.</li>
+          <li>ادخل بحسابك.</li>
+          <li>القائمة ⋮ في Chrome ← «إضافة إلى الشاشة الرئيسية» ← «تثبيت».</li>
+          <li>افتح الأيقونة الجديدة واضغط «تفعيل»، ثم «السماح».</li>
+          <li>احذف الأيقونة القديمة.</li>
+        </ol>
+        <div style="display:flex; flex-direction:column; gap:8px;">
+          <a class="btn btn-gold" href="${esc(chromeUrl())}">🌐 افتح في Google Chrome</a>
+          <button type="button" class="btn-soft" onclick="copyText(joinUrl(), 'نُسخ الرابط، الصقه في Google Chrome')">📋 لم يفتح؟ انسخ الرابط</button>
+        </div>`);
     }
 
     function pushLater() {
