@@ -2724,9 +2724,8 @@
       if (pushRun) return pushRun; // already on its way
       if (!session || !getClassKey() || !pushCan() || Notification.permission !== 'granted' || (!loud && Date.now() < pushWait)) return Promise.resolve(false);
       if (!loud && safeStorageGet('naqsh_push_mark') === pushMark()) return Promise.resolve(true);
-      const before = pushWhy;
       pushRun = pushJoin().then(() => { pushWhy = ''; return true; }, e => { pushWhy = String((e && (e.step || e.name)) || 'x'); pushWait = Date.now() + 10 * 60000; return false; });
-      pushRun.then(() => { pushRun = null; if (pushWhy !== before && activeTab === 'home') softRender(); });
+      pushRun.then(() => { pushRun = null; if (activeTab === 'home' && document.querySelector('.push-card')) softRender(); });
       return pushRun;
     }
 
@@ -2781,19 +2780,19 @@
     }
 
     function pushLater() {
-      safeStorageSet('naqsh_push_later', String(Date.now() + 5 * 864e5));
+      safeStorageSet('naqsh_push_later2', String(Date.now() + 5 * 864e5));
       render();
     }
 
     function pushCard() { // on the first page, until it is on
-      if (!PUSH_URL || !IS_WEB_LINK || Number(safeStorageGet('naqsh_push_later') || 0) > Date.now()) return '';
+      if (!PUSH_URL || !IS_WEB_LINK || Number(safeStorageGet('naqsh_push_later2') || 0) > Date.now()) return '';
       const ios = ENV.isIOS && /(?:OS |Version\/)(\d+)[._](\d+)/.exec(navigator.userAgent), install = ios && !ENV.standalone && Number(ios[1]) * 100 + Number(ios[2]) >= 1604;
       const box = (say, btn) => `
-        <div class="note-warn" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0;">
+        <div class="note-warn push-card" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0;">
           <span style="line-height:1.8;">${say}</span><span style="display:flex; gap:8px;">${btn}<button type="button" class="btn-soft btn-sm" onclick="pushLater()">لاحقاً</button></span>
         </div>`;
       if (!install && pushCan() && Notification.permission === 'denied') return box('🔕 التنبيهات ممنوعة لنقش في هذا الجهاز. افتح إعدادات الجهاز ← التطبيقات ← «نقش» (أو المتصفح الذي ثبّته منه) ← الإشعارات، واسمح بها، ثم افتح التطبيق من جديد.', '');
-      if (!install && pushCan() && Notification.permission === 'granted' && pushWhy) return box(`🔔 لم يكتمل تفعيل التنبيهات في هذا الجهاز.<br><small dir="ltr" style="display:inline-block; overflow-wrap:anywhere;">${esc(pushWhy)}</small>`, '<button type="button" class="btn-gold btn-sm" onclick="pushEnable()">أعد المحاولة</button>');
+      if (!install && pushCan() && Notification.permission === 'granted' && getClassKey() && (pushWhy || safeStorageGet('naqsh_push_mark') !== pushMark())) return box(`🔔 لم يكتمل تفعيل التنبيهات في هذا الجهاز.${pushWhy ? `<br><small dir="ltr" style="display:inline-block; overflow-wrap:anywhere;">${esc(pushWhy)}</small>` : ''}`, '<button type="button" class="btn-gold btn-sm" onclick="pushEnable()">تفعيل</button>');
       if (!install && (!pushCan() || Notification.permission !== 'default')) return '';
       const what = session.role === 'teacher' ? 'ليصلك تسميع أبنائك والتطبيق مغلق.' : 'ليصلك درسك ورسائل المعيّد والتطبيق مغلق.';
       return `
@@ -2801,6 +2800,17 @@
           <span>🔔 ${install ? 'ثبّت التطبيق على الشاشة وافتحه من أيقونته، ثم فعّل التنبيهات ' : 'فعّل التنبيهات '}${what}</span>
           <span style="display:flex; gap:8px;"><button type="button" class="btn-gold btn-sm" onclick="${install ? 'openInstall()' : 'pushEnable()'}">${install ? '📲 تثبيت' : 'تفعيل'}</button><button type="button" class="btn-soft btn-sm" onclick="pushLater()">لاحقاً</button></span>
         </div>`;
+    }
+
+    function pushLine() { // always at 🌐, whatever was pressed before
+      if (!PUSH_URL || !session || !getClassKey()) return '';
+      const p = pushCan() ? Notification.permission : 'none', on = p === 'granted' && safeStorageGet('naqsh_push_mark') === pushMark();
+      return `
+        <h4 class="mini-title">🔔 التنبيهات والتطبيق مغلق</h4>
+        ${on ? '<p style="margin:0 0 12px; color:var(--emerald); font-weight:700;">✓ مفعّلة في هذا الجهاز</p>'
+          : p === 'denied' ? '<p style="margin:0 0 12px; line-height:1.8;">ممنوعة في هذا الجهاز. اسمح بها من إعدادات الجهاز ← التطبيقات ← «نقش» أو المتصفح ← الإشعارات.</p>'
+          : p === 'none' ? `<p style="margin:0 0 12px; line-height:1.8;">${ENV.isIOS && !ENV.standalone ? 'ثبّت التطبيق على الشاشة وافتحه من أيقونته أولاً.' : 'هذا الجهاز أو المتصفح لا يدعمها. جرّب فتح التطبيق في Google Chrome.'}</p>`
+          : `<button type="button" class="btn-gold" style="width:100%; margin-bottom:12px;" onclick="closeModal();pushEnable()">🔔 تفعيل التنبيهات في هذا الجهاز</button>${pushWhy ? `<p dir="ltr" style="margin:0 0 12px; font-size:13px; overflow-wrap:anywhere;">${esc(pushWhy)}</p>` : ''}`}`;
     }
 
     function pushStatus() { // for the teacher: who will be reached
@@ -2873,6 +2883,7 @@
           <h3 class="sec-title" style="margin:0;">🌐 فتح التطبيق ومشاركته</h3>
           <button class="btn-soft btn-sm" onclick="closeModal()" aria-label="إغلاق">✕</button>
         </div>
+        ${pushLine()}
         ${IS_WEB_LINK ? '' : `
           <div class="note-warn">
             أنت تفتح ملف التطبيق من جهازك مباشرة، لذلك ليس له رابط يفتحه الآخرون.
