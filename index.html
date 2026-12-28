@@ -1069,6 +1069,23 @@
     .lbox span { font-size: 30px; line-height: 1.2; }
     .lbox strong { font-size: 15.5px; }
     .lbox small { font-size: 13px; color: var(--text-muted); font-weight: 400; }
+    .lbox.slim { min-height: 84px; padding: 8px 2px; border-radius: 14px; }
+    .lbox.slim span { font-size: 22px; }
+    .lbox.slim strong { font-size: 13.5px; }
+    .les-acts { display: grid; grid-template-columns: 1fr 1fr; grid-gap: 10px; gap: 10px; }
+    .les-acts .big-btn { font-size: 17px; padding: 12px 6px; min-height: 58px; }
+    .fold { border: 1.5px solid var(--gold-border); border-radius: 12px; background: #fffdf8; margin-bottom: 8px; overflow: hidden; }
+    .fold-head { width: 100%; display: flex; align-items: center; justify-content: space-between; text-align: right; background: transparent; border: 0; border-radius: 0; box-shadow: none; padding: 12px 14px; color: var(--text-main); white-space: normal; font-weight: 400; min-height: 56px; }
+    .fold-text { flex: 1; min-width: 0; }
+    .fold-text strong { display: block; font-size: 17px; }
+    .fold-mark { color: var(--emerald); font-size: 20px; margin-right: 10px; }
+    .fold-body { padding: 2px 14px 14px; border-top: 1px dashed var(--gold-border); }
+    .sr-sub { font-size: 13.5px; color: var(--text-muted); line-height: 1.7; }
+    .slim-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid #eee4cf; }
+    .slim-row:last-child { border-bottom: 0; }
+    .sr-main { flex: 1 1 130px; min-width: 0; margin-left: 8px; }
+    .sr-act { display: flex; flex-wrap: wrap; grid-gap: 6px; gap: 6px; }
+    .sr-more { flex: 1 0 100%; display: flex; flex-wrap: wrap; grid-gap: 6px; gap: 6px; margin-top: 8px; }
     .lbox.on { background: var(--emerald); border-color: var(--emerald); color: #fff; box-shadow: 0 6px 16px rgba(27,94,67,.28); }
     .lbox.on small { color: #e7f4ec; }
     .pass-verse { min-width: 56px; min-height: 46px; border-radius: 12px; border: 2px solid #cbb98a; background: #fff; color: #5d5743; font-weight: 800; font-size: 17px; }
@@ -4164,10 +4181,7 @@
       const list = waitingLessons();
       return `
         <div class="gold-card">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
-            <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>🗓️ الأوراد المجدولة${list.length ? ` (${list.length})` : ''}</h3>
-            <button type="button" class="btn-gold" onclick="openSchedule()">➕ جدولة أوراد</button>
-          </div>
+          <h3 class="sec-title"><span class="sec-accent"></span>🗓️ أوراد تصل في موعدها</h3>
           ${list.length ? `<div style="display:flex; flex-direction:column; gap:8px;">${list.map(l => `
             <div class="lesson-row">
               <div class="lr-main">
@@ -4182,7 +4196,7 @@
                 <button type="button" class="btn-danger btn-sm" onclick="deleteLesson('${l.id}')" aria-label="حذف">🗑️</button>
               </div>
             </div>`).join('')}</div>`
-            : '<p style="color:var(--text-muted); margin:0;">أضف الورد القادم والذي بعده، واختر لكل ورد يومه ووقته، فيصل إلى الطالب في موعده.</p>'}
+            : '<p style="color:var(--text-muted); margin:0;">لا أوراد مجدولة. اضغط «جدولة ورد» في الأعلى لتضيف الورد القادم والذي بعده، واختر لكل ورد يومه ووقته، فيصل إلى الطالب في موعده.</p>'}
         </div>`;
     }
 
@@ -4248,66 +4262,7 @@
 
       let top = '';
       if (isTeacher) {
-        top = `
-          ${renderWaitingCard()}
-
-          <div class="gold-card">
-            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
-              <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>🎧 دروس كل طالب</h3>
-              <button class="btn-primary btn-sm" onclick="openLessonModal()">+ درس صوتي جديد</button>
-            </div>
-            <p style="margin:0 0 12px; font-size:14px; color:var(--text-muted);">ما يراه كل طالب الآن، والمتن الذي عليه، وما أنجزه، والورد الذي بعده.</p>
-            <div style="display:flex; flex-direction:column; gap:8px;">
-              ${activeStudents().map(s => {
-                const p = nextPortion(s);
-                const l = lessonForPortion(s, p);
-                const info = !p ? 'لا توجد متون في مساره'
-                  : p.done ? `${esc(p.text.shortTitle || p.text.title)}: حفظ كل الأبيات — بانتظار اعتماد الختم`
-                  : `${esc(portionLabel(p.text.id, p.from, p.to))} (${p.to - p.from + 1} ${p.to - p.from + 1 === 1 ? 'بيت' : 'أبيات'})`;
-                return `
-                  <div class="lesson-row">
-                    <div class="lr-main">
-                      <strong>${esc(s.name)}</strong>
-                      ${studentNow(s)}
-                      ${(c => !p || p.done || (c && !c.lesson) ? (p && p.done ? `<div style="font-size:13.5px; color:#8c620b;">${info}</div>` : '') : `<div style="font-size:13.5px; color:var(--text-muted);">${c && c.from === p.from && c.to === p.to && c.text.id === p.text.id ? '' : `التالي في خطته: ${info}`}</div>`)(currentPortion(s))}
-                      ${(w => w.length ? `<div style="font-size:13px; color:#8c620b; font-weight:700;">⏰ ${esc(portionLabel(w[0].textId, w[0].from, w[0].to))}، ${whenText(w[0].at)}${w.length > 1 ? ` (وبعده ${w.length - 1})` : ''}</div>` : '')(waitingLessons(s.id))}
-                    </div>
-                    <div class="lr-actions">
-                      <button class="btn-soft btn-sm" onclick="openSchedule('${s.id}')">🗓️ جدولة أوراده</button>
-                      ${l ? `${lessonPlayerHtml(l, 'استماع')}<button class="btn-soft btn-sm" onclick="editLesson('${l.id}')" aria-label="تعديل الدرس">✏️</button>`
-                        : (p && !p.done ? `<button class="btn-gold btn-sm" onclick="${recitationCovers(p.text.id, p.from, p.to) ? `openSend({ textId: '${esc(p.text.id)}', from: ${p.from}, to: ${p.to}, students: ['${s.id}'] })` : `openLessonModal(null, '${s.id}')`}">${recitationCovers(p.text.id, p.from, p.to) ? '📤 أرسل درس هذا الورد' : '🎙️ سجّل درس هذا الورد'}</button>` : '')}
-                    </div>
-                  </div>
-                `;
-              }).join('') || '<p style="color:var(--text-muted); margin:0;">لا يوجد طلاب.</p>'}
-            </div>
-          </div>
-
-          ${renderSegCard()}
-
-          <div class="gold-card">
-            <h3 class="sec-title"><span class="sec-accent"></span>الدروس التي وصلت للطلاب (${lessonsSorted.length})</h3>
-            ${lessonsSorted.length ? `
-              <div style="display:flex; flex-direction:column; gap:8px;">
-                ${lessonsSorted.map(l => `
-                  <div class="lesson-row">
-                    <div class="lr-main">
-                      <strong>${esc(portionLabel(l.textId, l.from, l.to))}</strong>
-                      <div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">
-                        ${(l.studentIds || []).map(id => nameOf(id)).filter(Boolean).map(n => `<span class="badge badge-emerald">${esc(n)}</span>`).join('') || '<span class="badge badge-muted">بلا طلاب</span>'}
-                      </div>
-                    </div>
-                    <div class="lr-actions">
-                      ${lessonPlayerHtml(l, 'استماع')}
-                      <button class="btn-soft btn-sm" onclick="editLesson('${l.id}')">✏️ تعديل</button>
-                      <button class="btn-danger btn-sm" onclick="deleteLesson('${l.id}')">🗑️ حذف</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            ` : '<p style="color:var(--text-muted); margin:0;">لم تُضف دروس صوتية بعد.</p>'}
-          </div>
-        `;
+        top = teacherLessons(lessonsSorted, nameOf);
       } else if (stu) {
         top = studentBoxes(stu);
       }
@@ -8918,52 +8873,129 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     function renderSegCard() {
-      const waiting = waitingVoices, items = segCardTexts();
+      const waiting = waitingVoices, ready = t => recitationsOf(t.id).length, all = segCardTexts();
+      const items = all.filter(ready).concat(all.filter(t => !ready(t))); // those with a sound first
       return `
         <div class="gold-card">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:8px;">
-            <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>✂️ الصوت المقسّم إلى أبيات</h3>
-            <span style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button class="btn-soft btn-sm" onclick="openSegEditor()">✂️ إضافة صوت آخر</button>
-              ${items.length > 1 || items.some(t => recitationsOf(t.id).length > 1) ? '<button class="btn-outline btn-sm" onclick="openSegOrder()">↕️ ترتيب الأصوات</button>' : ''}
-            </span>
+          <h3 class="sec-title"><span class="sec-accent"></span>🎙️ أصوات المتون</h3>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <button class="btn-outline btn-sm" onclick="openSegEditor()">➕ إضافة صوت</button>
+            ${items.length > 1 || items.some(t => ready(t) > 1) ? '<button class="btn-soft btn-sm" onclick="openSegOrder()">↕️ ترتيب الأصوات</button>' : ''}
           </div>
-          ${items.some(t => recitationsOf(t.id).length) ? '<button class="btn-gold big-btn" style="width:100%; margin-bottom:12px;" onclick="openSend()">📤 إرسال أبيات للطلاب</button>' : ''}
-          <p style="margin:0 0 12px; font-size:14px; color:var(--text-muted);">ارفع ملف كل صوت وقسّمه مرة واحدة، فيُحفظ داخل التطبيق، ثم اختر لكل درس كم بيتاً تريد. وإن كان للمنظومة أكثر من صوت اختار الطالب ما يحب.</p>
-          ${items.map(t => `
-            <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin:12px 0 8px;">
-              <strong>${esc(t.title)}</strong>
-              <span style="display:flex; gap:6px; flex-wrap:wrap;">
-                <button class="btn-gold btn-sm" onclick="openSegEditor('${esc(t.id)}')">🎙️ تسجيل صوت</button>
-                ${recitationsOf(t.id).length ? `<button class="btn-primary btn-sm" onclick="openSend({ textId: '${esc(t.id)}' })">📤 إرسال درس</button>` : ''}
-              </span>
-            </div>
-            <div style="display:flex; flex-direction:column; gap:8px;">
+          ${items.map(t => {
+            const n = ready(t), w = waiting(t).length;
+            return foldRow('t_' + t.id, esc(t.title), n ? `<span style="color:var(--emerald); font-weight:700;">✓ ${n === 1 ? 'صوت جاهز' : n === 2 ? 'صوتان جاهزان' : n + ' أصوات جاهزة'}</span>${w ? ` · ${w === 1 ? 'صوت ينتظر' : w === 2 ? 'صوتان ينتظران' : w + ' تنتظر'} ملفه` : ''}` : 'لا صوت جاهز بعد', () => `
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+                ${n ? `<button class="btn-gold btn-sm" onclick="openSend({ textId: '${esc(t.id)}' })">📤 إرسال درس منه</button>` : ''}
+                <button class="btn-outline btn-sm" onclick="openSegEditor('${esc(t.id)}')">🎙️ تسجيل صوت</button>
+              </div>
               ${recitationsOf(t.id).map(r => {
-                const last = r.first + r.b.length - 2;
+                const last = r.first + r.b.length - 2, more = 'v_' + t.id + '_' + r.id;
                 return `
-                  <div class="lesson-row">
-                    <div class="lr-main"><strong>🎙️ ${esc(voiceName(r))}</strong>
-                      <div style="font-size:13.5px; color:var(--text-muted);">✓ الأبيات ${r.first} إلى ${last} من ${Number(t.verses) || 0}${r.kind === 'yt' ? ' · من يوتيوب' : ''}${r.hidden ? ' · <strong style="color:var(--danger);">مخفي عن الطلاب</strong>' : ''}</div></div>
-                    <div class="lr-actions">
+                  <div class="slim-row">
+                    <div class="sr-main"><strong>${esc(voiceName(r))}</strong>
+                      <div class="sr-sub">الأبيات ${r.first} إلى ${last} من ${Number(t.verses) || 0}${r.kind === 'yt' ? ' · من يوتيوب' : ''}${r.hidden ? ' · <strong style="color:var(--danger);">مخفي عن الطلاب</strong>' : ''}</div></div>
+                    <div class="sr-act">
+                      <button class="btn-outline btn-sm" aria-label="استماع" onclick="openVersePlayer('${esc(t.id)}', ${r.first}, ${last}, '${esc(r.id)}')">🔊</button>
+                      <button class="btn-soft btn-sm" aria-expanded="${!!folds[more]}" onclick="fold('${esc(more)}')">⚙️ خيارات</button>
+                    </div>
+                    ${folds[more] ? `<div class="sr-more">
                       <button class="btn-gold btn-sm" onclick="openSend({ textId: '${esc(t.id)}', recId: '${esc(r.id)}' })">📤 أرسل منه</button>
-                      <button class="btn-outline btn-sm" onclick="openVersePlayer('${esc(t.id)}', ${r.first}, ${last}, '${esc(r.id)}')">🔊 استماع</button>
                       <button class="btn-soft btn-sm" onclick="editSeg('${esc(t.id)}', '${esc(r.id)}')">✏️ تعديل الأبيات</button>
                       <button class="btn-soft btn-sm" onclick="openRenameVoice('${esc(t.id)}', '${esc(r.id)}')">🏷️ الاسم</button>
                       <button class="btn-soft btn-sm" onclick="toggleVoiceHidden('${esc(t.id)}', '${esc(r.id)}')">${r.hidden ? EYE_OPEN + ' إظهار' : EYE_CLOSED + ' إخفاء'}</button>
-                      <button class="btn-danger btn-sm" onclick="deleteSeg('${esc(t.id)}', '${esc(r.id)}')" aria-label="حذف">🗑️</button>
-                    </div>
+                      <button class="btn-danger btn-sm" onclick="deleteSeg('${esc(t.id)}', '${esc(r.id)}')">🗑️ حذف</button>
+                    </div>` : ''}
                   </div>`;
               }).join('')}
               ${waiting(t).map(({ v, i }) => `
-                <div class="lesson-row">
-                  <div class="lr-main"><strong>🎙️ ${esc(v)}</strong>
-                    <div style="font-size:13.5px; color:var(--text-muted);">ينتظر ملفه الصوتي</div></div>
-                  <div class="lr-actions"><label class="btn btn-gold btn-sm" style="cursor:pointer;">📁 ارفع الصوت وقسّمه<input type="file" accept="audio/*,video/mp4,.mp3,.m4a,.wav,.aac,.ogg" style="display:none;" onchange="cutSuggested(event, '${esc(t.id)}', ${i})" /></label>
+                <div class="slim-row">
+                  <div class="sr-main"><strong>${esc(v)}</strong><div class="sr-sub">ينتظر ملفه الصوتي</div></div>
+                  <div class="sr-act"><label class="btn btn-soft btn-sm">📁 ارفعه<input type="file" accept="audio/*,video/mp4,.mp3,.m4a,.wav,.aac,.ogg" style="display:none;" onchange="cutSuggested(event, '${esc(t.id)}', ${i})" /></label>
                     <button class="btn-danger btn-sm" onclick="dropWaitingVoice('${esc(t.id)}', ${i})" aria-label="حذف الاسم">🗑️</button></div>
-                </div>`).join('')}
-            </div>`).join('')}
+                </div>`).join('')}`);
+          }).join('')}
         </div>`;
+    }
+
+    /* ---------- The teacher's lessons page: what he does most at the top, then one list at a time ---------- */
+    let lesTab = 'stu', lesWho = '', lesShown = 12;
+    const folds = {}; // the opened rows, by their ids
+
+    function fold(id) {
+      if (folds[id]) delete folds[id]; else folds[id] = true;
+      render();
+    }
+
+    // A line that opens on a touch; its inside is built only when it is open
+    function foldRow(id, title, sub, inside) {
+      const on = !!folds[id];
+      return `
+        <div class="fold ${on ? 'on' : ''}">
+          <button type="button" class="fold-head" aria-expanded="${on}" onclick="fold('${esc(id)}')">
+            <span class="fold-text"><strong>${title}</strong><span class="sr-sub">${sub}</span></span>
+            <span class="fold-mark" aria-hidden="true">${on ? '▴' : '▾'}</span>
+          </button>
+          ${on ? `<div class="fold-body">${inside()}</div>` : ''}
+        </div>`;
+    }
+
+    function studentLessonRow(s) {
+      const p = nextPortion(s), l = lessonForPortion(s, p), c = currentPortion(s), now = c && c.lesson, wait = waitingLessons(s.id);
+      const inBox = now && state.submissions.some(y => y.studentId === s.id && y.status === 'pending' && y.textId === c.text.id && versesIn(y).some(n => n >= c.from && n <= c.to));
+      const sub = `${now ? `<span style="color:var(--emerald); font-weight:700;">${esc(portionLabel(c.text.id, c.from, c.to))}</span>${inBox ? '<br>📥 سمّعه، وينتظر تقييمك' : ''}` : '<span style="color:var(--danger); font-weight:700;">ليس عنده درس جديد</span>'}${wait.length ? `<br>⏰ القادم ${whenText(wait[0].at)}${wait.length > 1 ? ` (وبعده ${wait.length - 1})` : ''}` : ''}`;
+      return foldRow('s_' + s.id, esc(s.name), sub, () => {
+        const covered = p && !p.done && recitationCovers(p.text.id, p.from, p.to);
+        return `
+          ${studentNow(s)}
+          ${p && !p.done && !(now && c.from === p.from && c.to === p.to && c.text.id === p.text.id) ? `<div class="sr-sub" style="margin-top:4px;">التالي في خطته: ${esc(portionLabel(p.text.id, p.from, p.to))}</div>` : ''}
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+            ${l ? `${lessonPlayerHtml(l, 'استماع')}<button class="btn-soft btn-sm" onclick="editLesson('${l.id}')">✏️ تعديل الدرس</button>`
+              : p && !p.done ? `<button class="btn-gold btn-sm" onclick="${covered ? `openSend({ textId: '${esc(p.text.id)}', from: ${p.from}, to: ${p.to}, students: ['${s.id}'] })` : `openLessonModal(null, '${s.id}')`}">${covered ? '📤 أرسل ورده التالي' : '🎙️ سجّل ورده التالي'}</button>` : ''}
+            <button class="btn-soft btn-sm" onclick="openSchedule('${s.id}')">🗓️ جدولة أوراده</button>
+          </div>`;
+      });
+    }
+
+    function renderSentCard(list, nameOf) {
+      const who = activeStudents().filter(x => list.some(l => (l.studentIds || []).includes(x.id)));
+      if (lesWho && !who.some(x => x.id === lesWho)) lesWho = '';
+      const shown = list.filter(l => !lesWho || (l.studentIds || []).includes(lesWho));
+      return `
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>✅ دروس وصلت إلى الطلاب</h3>
+          ${who.length > 1 ? `<div class="chip-row" style="margin-bottom:10px;">${[{ id: '', name: 'الكل' }].concat(who).map(x => `<button type="button" class="btn-${lesWho === x.id ? 'primary' : 'soft'} btn-sm" aria-pressed="${lesWho === x.id}" onclick="lesWho='${x.id}';lesShown=12;render()">${esc(x.name)}</button>`).join('')}</div>` : ''}
+          ${shown.slice(0, lesShown).map(l => `
+            <div class="slim-row">
+              <div class="sr-main"><strong>${esc(portionLabel(l.textId, l.from, l.to))}</strong>
+                <div class="sr-sub">${(l.studentIds || []).map(nameOf).filter(Boolean).map(esc).join('، ') || 'بلا طلاب'}</div></div>
+              <div class="sr-act">
+                ${l.audioId || voicesFor(l.textId, l.from, l.to, l.recId).length ? lessonPlayerHtml(l, 'استماع') : ''}
+                <button class="btn-soft btn-sm" onclick="editLesson('${l.id}')" aria-label="تعديل الدرس">✏️</button>
+                <button class="btn-danger btn-sm" onclick="deleteLesson('${l.id}')" aria-label="حذف الدرس">🗑️</button>
+              </div>
+            </div>`).join('') || '<p style="color:var(--text-muted); margin:0;">لم يصل إلى الطلاب درس بعد.</p>'}
+          ${shown.length > lesShown ? `<button class="btn-soft" style="width:100%; margin-top:8px;" onclick="lesShown+=20;render()">عرض الأقدم (${shown.length - lesShown})</button>` : ''}
+        </div>`;
+    }
+
+    function teacherLessons(sent, nameOf) {
+      const texts = segCardTexts(), any = texts.some(t => recitationsOf(t.id).length), all = activeStudents();
+      const tab = (id, icon, name, n) => `<button type="button" class="lbox slim ${lesTab === id ? 'on' : ''}" aria-pressed="${lesTab === id}" onclick="lesTab='${id}';render()"><span>${icon}</span><strong>${name}</strong><small>${n}</small></button>`;
+      return `
+        <div class="les-acts">
+          <button type="button" class="btn-gold big-btn" onclick="${any ? 'openSend()' : 'openLessonModal()'}">📤 إرسال درس</button>
+          <button type="button" class="btn-primary big-btn" onclick="openSchedule()">🗓️ جدولة ورد</button>
+        </div>
+        <div class="lboxes" style="grid-template-columns:repeat(4, 1fr);">
+          ${tab('stu', '👥', 'الطلاب', all.length)}${tab('wait', '🗓️', 'المجدولة', waitingLessons().length)}${tab('sent', '✅', 'المرسلة', sent.length)}${tab('voice', '🎙️', 'الأصوات', texts.reduce((n, t) => n + recitationsOf(t.id).length, 0))}
+        </div>
+        ${lesTab === 'wait' ? renderWaitingCard() : lesTab === 'sent' ? renderSentCard(sent, nameOf) : lesTab === 'voice' ? renderSegCard() : `
+          <div class="gold-card">
+            <h3 class="sec-title"><span class="sec-accent"></span>👥 درس كل طالب الآن</h3>
+            ${all.map(studentLessonRow).join('') || '<p style="color:var(--text-muted); margin:0;">لا يوجد طلاب.</p>'}
+            ${any ? '<button type="button" class="btn-soft" style="width:100%; margin-top:10px;" onclick="openLessonModal()">🎙️ تسجيل درس بصوتك</button>' : ''}
+          </div>`}`;
     }
 
     // Lesson window: how many verses, counted from the first one
@@ -9024,7 +9056,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     function setTab(id) {
       if (isRecording && id !== 'recite') toggleRecording(); // the recording is kept, not left running unseen
       const moved = activeTab !== id;
-      if (moved && id === 'lessons') lessonBox = 'new';
+      if (moved && id === 'lessons') { lessonBox = 'new'; lesTab = 'stu'; lesWho = ''; lesShown = 12; Object.keys(folds).forEach(k => { delete folds[k]; }); }
       if (moved && id === 'recite') { subBox = 'wait'; subWho = ''; editSub = ''; subsShown = 15; }
       visitTick();
       activeTab = id;
