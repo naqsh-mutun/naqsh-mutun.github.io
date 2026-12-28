@@ -1957,6 +1957,7 @@
     async function sendOutbox() {
       if (!outbox.length || !cloudReady || classMoved) return;
       let sent = 0, x;
+      const news = [];
       const tried = new Set();
       while ((x = outbox.find(y => !tried.has(y.id)))) {
         tried.add(x.id);
@@ -1969,8 +1970,10 @@
         outbox = outbox.filter(y => y.id !== x.id);
         try { await boxDo('outbox', 'readwrite', o => o.delete(x.id)); } catch (e) {}
         sent++;
+        news.push(x.sub);
       }
       if (sent) {
+        pushRecited(news);
         softRender();
         if (!submittingRecitation) showToast('عاد الإنترنت، ووصل تسميعك إلى المعيّد ✓');
       }
@@ -2671,6 +2674,153 @@
       } catch (e) {}
     })();
 
+    /* ---------- Notifications while the app is closed ----------
+       A small server of the teacher's own (server/) sends them. It is reached by a hash of the class key, never the key.
+       With no address here, nothing of this appears or runs. */
+    let PUSH_URL = '';
+    let pushBusy = false, pushWait = 0, pushWho = null;
+    const pushCan = () => !!(PUSH_URL && IS_WEB_LINK && 'serviceWorker' in navigator && window.PushManager && window.Notification && window.crypto && crypto.subtle);
+
+    async function pushRoom(key) {
+      const d = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('naqsh-push:' + key));
+      return Array.from(new Uint8Array(d)).map(x => x.toString(16).padStart(2, '0')).join('');
+    }
+
+    async function pushCall(body, key) {
+      key = key || getClassKey();
+      if (!PUSH_URL || !key || !window.crypto || !crypto.subtle) return null;
+      try {
+        const res = await fetch(PUSH_URL + '/' + await pushRoom(key), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        return res.ok ? await res.json() : null;
+      } catch (e) { return null; }
+    }
+
+    function pushDevice() {
+      let id = safeStorageGet('naqsh_push_dev');
+      if (!id) { id = newMediaId('d'); safeStorageSet('naqsh_push_dev', id); }
+      return id;
+    }
+
+    // A message of the class goes out as a note too: now, or at its own time
+    function pushMessage(m) {
+      if (m.at < serverNow() - 120000) return;
+      pushCall({ do: 'note', id: m.id, to: m.to, at: m.at > serverNow() + 3000 ? m.at : 0, go: m.lessonId ? 'lessons' : m.recite ? 'recite' : 'home',
+        title: m.lessonId ? '🎧 درس جديد من المعيّد' : m.recite ? '🔔 تنبيه من المعيّد' : '📣 رسالة من المعيّد', body: m.text || (m.audioId ? 'رسالة صوتية' : '') });
+    }
+
+    function pushRecited(subs) { // to the teacher, one note for what was sent together
+      const by = {};
+      subs.forEach(x => { (by[x.studentId] = by[x.studentId] || []).push(x); });
+      Object.keys(by).forEach(id => {
+        const l = by[id], t = getTextById(l[0].textId);
+        pushCall({ do: 'note', id: l[0].id, to: ['teacher'], by: id, go: 'recite', title: `🎙️ سمّع ${l[0].studentName}`, body: [t ? t.shortTitle || t.title : '', l.map(x => x.verseRange).filter(Boolean).join('، ')].filter(Boolean).join(' — ') });
+      });
+    }
+
+    // This device tells the server whose it is. Repeated only when something has changed, and once in three days
+    async function pushSync(loud) {
+      if (pushBusy || !session || !getClassKey() || !pushCan() || Notification.permission !== 'granted' || (!loud && Date.now() < pushWait)) return false;
+      const who = session.role === 'teacher' ? 'teacher' : session.studentId, key = getClassKey(), mark = [who, key, Math.floor(Date.now() / (3 * 864e5))].join('|');
+      if (!loud && safeStorageGet('naqsh_push_mark') === mark) return true;
+      pushBusy = true;
+      let ok = false;
+      try {
+        const reg = await navigator.serviceWorker.ready, k = await pushCall({ do: 'key' });
+        if (k && k.key) {
+          const raw = Uint8Array.from(atob(k.key.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+          let sub = await reg.pushManager.getSubscription();
+          if (sub && safeStorageGet('naqsh_push_key') !== k.key) { await sub.unsubscribe(); sub = null; }
+          if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: raw });
+          safeStorageSet('naqsh_push_key', k.key);
+          const j = sub.toJSON(), res = await pushCall({ do: 'join', dev: pushDevice(), who, sub: { endpoint: j.endpoint, p256dh: j.keys.p256dh, auth: j.keys.auth } });
+          ok = !!(res && res.ok);
+        }
+      } catch (e) {}
+      pushBusy = false;
+      if (ok) safeStorageSet('naqsh_push_mark', mark); else pushWait = Date.now() + 10 * 60000;
+      return ok;
+    }
+
+    // What the server must know from the teacher: the daily reminder, and what was scheduled before it existed
+    async function pushTeach() {
+      if (!PUSH_URL || !session || session.role !== 'teacher' || !cloudReady || !getClassKey() || Date.now() < pushTeach.wait) return;
+      const c = remindSettings(), [h, m] = c.time.split(':').map(Number);
+      const q = { do: 'remind', on: c.on, min: h * 60 + m, days: c.days, text: c.text, off: -new Date().getTimezoneOffset(), to: activeStudents().map(x => x.id) }, mark = getClassKey() + JSON.stringify(q);
+      if (safeStorageGet('naqsh_push_day') !== mark) {
+        pushTeach.wait = Date.now() + 60000;
+        if (await pushCall(q)) { safeStorageSet('naqsh_push_day', mark); pushTeach.wait = 0; }
+      }
+      if (msgs.length && safeStorageGet('naqsh_push_old') !== getClassKey()) {
+        safeStorageSet('naqsh_push_old', getClassKey());
+        msgs.filter(x => x.at > serverNow() + 5000).forEach(pushMessage);
+      }
+    }
+    pushTeach.wait = 0;
+
+    function pushLeave() {
+      if (safeStorageGet('naqsh_push_mark')) pushCall({ do: 'leave', dev: pushDevice() });
+      safeStorageRemove('naqsh_push_mark');
+    }
+
+    async function pushEnable() {
+      let p = 'denied';
+      try { p = await Notification.requestPermission(); } catch (e) {}
+      if (p !== 'granted') { render(); return showToast(p === 'denied' ? 'التنبيهات ممنوعة في هذا الجهاز. اسمح بها لتطبيق نقش من إعدادات الجهاز.' : 'لم تُفعّل التنبيهات.'); }
+      showToast('⏳ جارٍ التفعيل...');
+      const ok = await pushSync(true);
+      render();
+      showToast(ok ? 'فُعّلت التنبيهات في هذا الجهاز ✓' : 'تعذّر التفعيل الآن، ويُعاد وحده بعد قليل.');
+    }
+
+    function pushLater() {
+      safeStorageSet('naqsh_push_later', String(Date.now() + 5 * 864e5));
+      render();
+    }
+
+    function pushCard() { // on the first page, until it is on
+      if (!PUSH_URL || !IS_WEB_LINK || Number(safeStorageGet('naqsh_push_later') || 0) > Date.now()) return '';
+      const ios = ENV.isIOS && /(?:OS |Version\/)(\d+)[._](\d+)/.exec(navigator.userAgent), install = ios && !ENV.standalone && Number(ios[1]) * 100 + Number(ios[2]) >= 1604;
+      if (!install && (!pushCan() || Notification.permission !== 'default')) return '';
+      const what = session.role === 'teacher' ? 'ليصلك تسميع أبنائك والتطبيق مغلق.' : 'ليصلك درسك ورسائل المعيّد والتطبيق مغلق.';
+      return `
+        <div class="note-warn" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0;">
+          <span>🔔 ${install ? 'ثبّت التطبيق على الشاشة وافتحه من أيقونته، ثم فعّل التنبيهات ' : 'فعّل التنبيهات '}${what}</span>
+          <span style="display:flex; gap:8px;"><button type="button" class="btn-gold btn-sm" onclick="${install ? 'openInstall()' : 'pushEnable()'}">${install ? '📲 تثبيت' : 'تفعيل'}</button><button type="button" class="btn-soft btn-sm" onclick="pushLater()">لاحقاً</button></span>
+        </div>`;
+    }
+
+    function pushStatus() { // for the teacher: who will be reached
+      if (!PUSH_URL) return '';
+      const on = activeStudents().filter(x => pushWho && pushWho[x.id]), off = activeStudents().filter(x => pushWho && !pushWho[x.id]), names = l => l.map(x => esc(x.name)).join('، ');
+      return `
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>📳 التنبيهات والتطبيق مغلق</h3>
+          ${!pushWho ? '<p style="margin:0; color:var(--text-muted);">⏳ جارٍ السؤال...</p>' : `
+            ${on.length ? `<p style="margin:0 0 6px; line-height:1.8;">✓ <strong>تصل إلى:</strong> ${names(on)}</p>` : ''}
+            ${off.length ? `<p style="margin:0 0 6px; line-height:1.8; color:var(--text-muted);"><strong>لم تُفعّل عند:</strong> ${names(off)}. يفتح كل منهم التطبيق ويضغط «تفعيل» في صفحته الرئيسية.</p>` : ''}`}
+          ${pushCan() && Notification.permission === 'granted' ? '<button type="button" class="btn-outline btn-sm" onclick="pushTry()">🔔 جرّب تنبيهاً على أجهزتي</button>' : pushCan() && Notification.permission === 'default' ? '<button type="button" class="btn-gold btn-sm" onclick="pushEnable()">🔔 فعّلها في جهازي</button>' : '<p style="margin:0; font-size:14px; color:var(--text-muted);">هذا الجهاز لا يستقبلها، أو مُنعت من إعداداته.</p>'}
+        </div>`;
+    }
+
+    async function pushAsk() {
+      const x = await pushCall({ do: 'who' });
+      if (x && x.who) { pushWho = x.who; softRender(); }
+    }
+
+    async function pushTry() {
+      await pushSync(true);
+      showToast('اخرج من التطبيق الآن، ويصلك التنبيه بعد 10 ثوانٍ');
+      pushCall({ do: 'note', id: newMediaId('try'), to: ['teacher'], at: Date.now() + 10000, title: '🔔 نقش', body: 'التنبيهات تعمل في هذا الجهاز ✓', go: 'home' });
+    }
+
+    function pushGo(go) { // he touched the note
+      if (!session || isRecording || submittingRecitation || arenaOn || !['home', 'lessons', 'recite'].includes(go)) return;
+      closeModal();
+      setTab(go);
+      pullFromRtdb();
+    }
+    if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', e => { if (e.data && 'go' in e.data) pushGo(e.data.go); });
+
     function installButton() {
       return IS_WEB_LINK && !ENV.standalone ? '<button type="button" class="btn-gold" style="width:100%; margin-top:12px; min-height:48px;" onclick="openInstall()">📲 تثبيت التطبيق على الجوال</button>' : '';
     }
@@ -2831,6 +2981,7 @@
 
     function logout() {
       hushWorld();
+      pushLeave();
       dropRecording();
       const bx = document.getElementById('burst');
       bx.className = ''; bx.innerHTML = '';
@@ -2989,6 +3140,7 @@
         const sched = getTodayScheduleInfo();
         return `
           ${movedNote()}
+          ${pushCard()}
           ${getClassKey() ? '' : `
             <div class="note-warn" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin:0;">
               <span>⚠️ بيانات الحلقة غير محمية بعد.</span>
@@ -3016,6 +3168,7 @@
       const st = stu ? getStudentStats(stu) : null;
       return `
         ${movedNote()}
+        ${pushCard()}
         <div class="home-hello stone">
           <div class="hh-name cut">أهلاً يا ${esc(stu ? stu.name : '')} 👋</div>
           ${st ? `
@@ -4756,6 +4909,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         x.gradedAt = at;
         if (result) x.result = result;
       });
+      if (stu) pushCall({ do: 'note', id: list[0].id + '-' + at, to: [stu.id], go: 'recite', title: result === 'note' ? '💬 علّق المعيّد على تسميعك' : '⭐ قيّم المعيّد تسميعك', body: result === 'ok' ? `أتقنت ${runsText(picked)}، أحسنت!` : result === 'again' ? 'أعد المحاولة، وستتقنها إن شاء الله.' : typed });
       editSub = '';
       (result === 'note' ? [fbDraft, notes] : [ticks, fbDraft, notes]).forEach(o => { delete o[subId]; });
       saveState();
@@ -6026,6 +6180,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         }
       } catch (e) {}
       setClassKey(newKey);
+      if (oldKey) pushCall({ do: 'wipe' }, oldKey);
       syncSeen = nowTs;
       syncWrites = [];
       setSyncBase(state);
@@ -7019,6 +7174,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         state.lessons.push({ id: newMediaId('le'), textId, from, to, studentIds, audioId, audioName, createdAt: Date.now() });
       }
       saveState();
+      if (!existing) pushCall({ do: 'note', id: newMediaId('ln'), to: studentIds, title: '🎧 درس جديد من المعيّد', body: portionLabel(textId, from, to), go: 'lessons' });
       closeModal();
       render();
       showToast(existing ? 'تم حفظ الدرس' : 'تمت إضافة الدرس الصوتي');
@@ -9057,6 +9213,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (isRecording && id !== 'recite') toggleRecording(); // the recording is kept, not left running unseen
       const moved = activeTab !== id;
       if (moved && id === 'lessons') { lessonBox = 'new'; lesTab = 'stu'; lesWho = ''; lesShown = 12; Object.keys(folds).forEach(k => { delete folds[k]; }); }
+      if (moved && id === 'msgs' && PUSH_URL) pushAsk();
       if (moved && id === 'recite') { subBox = 'wait'; subWho = ''; editSub = ''; subsShown = 15; }
       visitTick();
       activeTab = id;
@@ -9697,6 +9854,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       const nameOf = id => { const x = state.students.find(q => q.id === id); return x ? x.name : ''; };
       const chip = (on, call, label) => `<button type="button" class="btn-${on ? 'primary' : 'soft'} btn-sm" aria-pressed="${on}" onclick="${call}">${label}</button>`;
       return `
+        ${pushStatus()}
         <div class="gold-card">
           <h3 class="sec-title"><span class="sec-accent"></span>📣 إرسال تنبيه أو رسالة</h3>
           <div class="field-label">إلى من؟</div>
@@ -9805,6 +9963,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     async function putMessage(m) {
       try {
         const res = await fetch(msgEndpoint(m.id), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(m) });
+        if (res.ok) pushMessage(m);
         return res.ok;
       } catch (e) { return false; }
     }
@@ -9853,6 +10012,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
 
     function dropMessage(m) {
       msgs = msgs.filter(x => x.id !== m.id);
+      if (m.at > serverNow()) pushCall({ do: 'cancel', id: m.id });
       if (m.audioId && !msgs.some(x => x.audioId === m.audioId)) deleteMedia(m.audioId);
       fetch(msgEndpoint(m.id), { method: 'DELETE' }).catch(() => {});
     }
@@ -10106,7 +10266,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       pullVisits();
       pullGame();
       let n = 0;
-      setInterval(() => { dailyCopy(); visitTick(); if (++n % 3 === 0 || (session && session.role === 'teacher' && !visitsLoaded)) pullVisits(); }, 5000);
+      setInterval(() => { dailyCopy(); pushSync(); pushTeach(); visitTick(); if (++n % 3 === 0 || (session && session.role === 'teacher' && !visitsLoaded)) pullVisits(); }, 5000);
       document.addEventListener('visibilitychange', () => { if (document.hidden) visitPause(); else { visitTick(); syncClock(); pullVisits(); pullGame(); } });
       window.addEventListener('pagehide', visitPause);
     }
@@ -10116,6 +10276,10 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     initCloudSync();
     render();
     startVisits();
+    { // opened by touching a note
+      const go = /[?&]go=([a-z]*)/.exec(location.search);
+      if (go) { try { history.replaceState(null, '', location.pathname + location.hash); } catch (e) {} pushGo(go[1]); }
+    }
     window.__boot.ok = true;
   </script>
 </body>

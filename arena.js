@@ -407,6 +407,7 @@
     await clock();
     g.head.at = now();
     try { await put('', g); } catch (e) { G = null; return showToast('تعذّرت الدعوة، تأكد من اتصال الإنترنت.'); }
+    pushCall({ do: 'note', id: g.head.id, to: g.head.to, ttl: 900, go: 'home', title: '🏁 دعاك المعيّد إلى لعبة', body: 'افتح نقش وادخل الآن.' });
     if (qs.length < setup.count) showToast(`عدد الأسئلة ${qs.length}، بحسب المتاح.`);
     begin();
   };

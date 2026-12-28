@@ -19,3 +19,23 @@ self.addEventListener('fetch', e => {
   const slow = new Promise(ok => setTimeout(ok, 6000)).then(saved).then(hit => hit || live);
   e.respondWith(Promise.race([live, slow]).catch(() => saved().then(hit => hit || Response.error())));
 });
+
+// A note from the teacher, or a recitation to him, while the app is closed
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data.json(); } catch (x) {}
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window' }), apple = /iPad|iPhone|Macintosh/.test(navigator.userAgent);
+    if (!apple && open.some(c => c.visibilityState === 'visible' && c.focused)) return; // he is in the app and sees it there. Apple asks that every note be shown
+    await self.registration.showNotification(d.title || 'نقش', { body: d.body || '', icon: '/icon-192.png', badge: '/icon-192.png', dir: 'rtl', lang: 'ar', tag: d.id || 'naqsh', data: { go: d.go || '' } });
+  })());
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const go = (e.notification.data || {}).go || '';
+  e.waitUntil((async () => {
+    const open = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    if (open.length) { open[0].postMessage({ go }); return open[0].focus(); }
+    return self.clients.openWindow('/?go=' + encodeURIComponent(go));
+  })());
+});
