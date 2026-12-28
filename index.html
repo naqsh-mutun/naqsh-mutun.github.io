@@ -1069,6 +1069,15 @@
     .lbox span { font-size: 30px; line-height: 1.2; }
     .lbox strong { font-size: 15.5px; }
     .lbox small { font-size: 13px; color: var(--text-muted); font-weight: 400; }
+    .race-row { display: flex; align-items: center; padding: 9px 12px; border-radius: 14px; border: 1.5px solid var(--gold-border); background: #fffdf8; margin-bottom: 8px; }
+    .race-row:last-child { margin-bottom: 0; }
+    .race-row.p1 { background: #fbeec4; border-color: #d9b24c; }
+    .race-row.me { border: 2.5px solid var(--emerald); }
+    .race-medal { width: 40px; text-align: center; font-size: 28px; font-weight: 800; color: var(--emerald-dark); }
+    .race-name { flex: 1; min-width: 0; margin: 0 10px; overflow-wrap: anywhere; }
+    .race-name strong { display: block; font-size: 17px; color: var(--text-main); }
+    .race-name small { font-size: 13px; color: var(--text-muted); }
+    .race-stars { font-size: 18px; font-weight: 800; color: var(--emerald-dark); white-space: nowrap; }
     .lbox.slim { min-height: 84px; padding: 8px 2px; border-radius: 14px; }
     .lbox.slim span { font-size: 22px; }
     .lbox.slim strong { font-size: 13.5px; }
@@ -3098,6 +3107,7 @@
           { id: 'activity', label: 'حضور الطلاب', icon: '🕒', color: '#3b6ea5', badge: onlineNow().length || '' },
           { id: 'game', label: 'لعبة', icon: '🧩', color: '#8e5bb5', action: 'drawGameModal()' },
           { id: 'arena', label: 'مسابقة', icon: '🏁', color: '#a8553f', action: "openArena('arenaHost')" },
+          { id: 'race', label: 'المنافسة', icon: '🥇', color: '#a07a1e' },
           { id: 'ladder', label: 'الألقاب والقوانين', icon: '🏆', color: '#b5753a' },
           { id: 'plan', label: 'المتون والمسارات', icon: '📚', color: '#4d7c5f' },
           { id: 'students', label: 'الطلاب', icon: '👥', color: '#5d6d7e' },
@@ -3231,9 +3241,90 @@
             ${stoneStars(stu, st)}
           ` : ''}
         </div>
+        ${stu ? raceCard(stu) : ''}
         ${stu ? rankCounterHtml(stu) : ''}
         <div class="tiles kid">${tiles(navItems)}</div>
       `;
+    }
+
+    /* ---------- The stars race ----------
+       state.race = { on, in: { studentId: true } }. Only those in it see it, and only names, stars and places. All their
+       stars count. Equal stars share a place, and the next one takes the place right after. */
+    const raceIn = () => { const list = (state.race && state.race.in) || {}; return activeStudents().filter(x => list[x.id]); };
+    const raceOn = () => !!(state.race && state.race.on) && raceIn().length > 1;
+
+    function racePlaces() { // [{ stu, stars, place }], place 0: no star yet
+      const list = raceIn().map((stu, i) => ({ stu, i, stars: getStudentStats(stu).stars })).sort((a, b) => b.stars - a.stars || a.i - b.i);
+      let place = 0, last = -1;
+      list.forEach(x => { if (x.stars !== last) { place++; last = x.stars; } x.place = x.stars ? place : 0; });
+      return list;
+    }
+
+    const placeName = n => ['لم يبدأ بعد', 'المركز الأول', 'المركز الثاني', 'المركز الثالث', 'المركز الرابع', 'المركز الخامس', 'المركز السادس', 'المركز السابع', 'المركز الثامن', 'المركز التاسع', 'المركز العاشر'][n] || 'المركز ' + n;
+
+    function raceRows(me) {
+      return racePlaces().map(x => `
+        <div class="race-row ${x.place && x.place < 4 ? 'p' + x.place : ''} ${me === x.stu.id ? 'me' : ''}">
+          <span class="race-medal" aria-hidden="true">${['▫️', '🥇', '🥈', '🥉'][x.place] || x.place}</span>
+          <span class="race-name"><strong>${esc(x.stu.name)}${me === x.stu.id ? ' (أنت)' : ''}</strong><small>${placeName(x.place)}</small></span>
+          <span class="race-stars">${x.stars} ⭐</span>
+        </div>`).join('');
+    }
+
+    function raceCard(stu) {
+      if (!raceOn() || !state.race.in[stu.id]) return '';
+      return `
+        <div class="gold-card race-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>🏆 المنافسة</h3>
+          ${raceRows(stu.id)}
+        </div>`;
+    }
+
+    function raceSave(change) {
+      const now = state.race || { on: false, in: raceGuess() };
+      state.race = change({ on: !!now.on, in: { ...now.in } });
+      saveState();
+      render();
+    }
+
+    function raceGuess() { // the four he named, ticked for him until he saves his own choice
+      const out = {};
+      activeStudents().forEach(x => { if (['ناصر', 'حمد', 'سالم', 'هادي'].includes(String(x.name || '').replace(/[\u064B-\u0652]/g, '').trim().split(/\s+/)[0])) out[x.id] = true; });
+      return out;
+    }
+
+    function raceToggle(id) {
+      raceSave(x => { if (x.in[id]) delete x.in[id]; else x.in[id] = true; return x; });
+    }
+
+    function raceAll() {
+      const all = activeStudents();
+      raceSave(x => { const full = all.every(y => x.in[y.id]); x.in = {}; if (!full) all.forEach(y => { x.in[y.id] = true; }); return x; });
+    }
+
+    function raceSwitch() {
+      const on = !(state.race && state.race.on);
+      if (on && activeStudents().filter(x => (state.race ? state.race.in : raceGuess())[x.id]).length < 2) return showToast('اختر طالبين على الأقل.');
+      raceSave(x => { x.on = on; return x; });
+      showToast(on ? 'بدأت المنافسة، وتظهر للمشاركين في صفحتهم الرئيسية' : 'أُوقفت المنافسة واختفت عن الطلاب');
+    }
+
+    function renderRaceView() {
+      const all = activeStudents(), list = state.race ? state.race.in : raceGuess(), n = all.filter(x => list[x.id]).length, on = !!(state.race && state.race.on), full = all.length > 0 && n === all.length;
+      const chip = (yes, act, text) => `<button type="button" class="btn-${yes ? 'primary' : 'soft'} btn-sm" aria-pressed="${yes}" onclick="${act}">${yes ? '✓ ' : ''}${text}</button>`;
+      return `
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>من يشارك؟</h3>
+          <div class="chip-row" style="margin-bottom:8px;">${chip(full, 'raceAll()', 'الكل')}</div>
+          <div class="chip-row" style="margin-bottom:14px;">${all.map(x => chip(!!list[x.id], `raceToggle('${x.id}')`, esc(x.name))).join('')}</div>
+          <button type="button" class="${on ? 'btn-soft' : 'btn-gold'}" style="width:100%;" onclick="raceSwitch()">${on ? '⏸️ إيقاف المنافسة وإخفاؤها' : '🏁 ابدأ المنافسة'}</button>
+          <p style="margin:10px 0 0; font-size:14px; line-height:1.8; color:var(--text-muted);">${on ? (n > 1 ? '✓ تعمل الآن. يراها المشاركون وحدهم، وتُحسب كل نجومهم.' : 'لا تظهر حتى يكون فيها طالبان على الأقل.') : 'متوقفة، ولا يراها أحد من الطلاب.'}</p>
+        </div>
+        ${on && n > 1 ? `
+          <div class="gold-card">
+            <h3 class="sec-title"><span class="sec-accent"></span>🏆 الترتيب الآن</h3>
+            ${raceRows('')}
+          </div>` : ''}`;
     }
 
     function drawGameModal() {
@@ -9316,6 +9407,9 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       }
       else if (activeTab === 'ladder') bodyHtml = renderLadderView();
       else if (activeTab === 'msgs' && session.role === 'teacher') bodyHtml = renderMsgsView();
+      else if (activeTab === 'race' && session.role === 'teacher') {
+        bodyHtml = renderRaceView();
+      }
       else if (activeTab === 'activity' && session.role === 'teacher') {
         bodyHtml = renderActivityView();
         safeStorageSet('naqsh_visits_seen', String(serverNow()));
