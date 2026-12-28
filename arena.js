@@ -61,6 +61,12 @@
   #arena .ar-pick { display: flex; }
   #arena .ar-kind small { display: block; font-weight: 400; opacity: .85; margin-top: 2px; }
   #arena .ar-go { width: 100%; min-height: 58px; border: 0; border-radius: 16px; font-size: 20px; font-weight: 800; color: #2b1f05; background: linear-gradient(180deg, #f7d77f, #d9a02d); box-shadow: 0 5px 0 #9a6d15; }
+  #arena .ar-go.shut { filter: grayscale(.8); opacity: .65; }
+  #arena .ar-no { color: #ffd1a8; font-weight: 700; margin: 8px 0 0; line-height: 1.7; }
+  #arena .ar-no:empty { display: none; }
+  #arena .ar-in.bad { border-color: #ff8a70; box-shadow: 0 0 0 3px rgba(255,138,112,.35); }
+  #arena .ar-in.shake { animation: arShake .4s; }
+  @keyframes arShake { 25% { transform: translateX(7px); } 50% { transform: translateX(-7px); } 75% { transform: translateX(4px); } }
   #arena .ar-go:disabled { filter: grayscale(.8); opacity: .6; }
   #arena .ar-ghost { width: 100%; min-height: 46px; margin-top: 12px; border-radius: 14px; background: transparent; color: #fdf6e3; border: 1.5px solid rgba(255,255,255,.35); font-size: 16px; font-weight: 700; }
   #arena .ar-q { text-align: center; font-size: 26px; line-height: 1.9; font-weight: 700; padding: 18px 12px; background: #fdf6e3; color: #3a2b0c; border-radius: 18px; border: 2px solid #d9a02d; margin-bottom: 14px; overflow-wrap: anywhere; }
@@ -326,7 +332,8 @@
   };
 
   window.arenaSet = function (key, v) {
-    if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
+    if (key === 'all') { const all = activeStudents(), full = all.every(x => setup.stu.has(x.id)); setup.stu = new Set(full ? [] : all.map(x => x.id)); }
+    else if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
     else setup[key] = v;
     if (key === 'kind') setup.sec = v === 'after' || v === 'mix' ? 45 : KINDS[v].v ? 20 : v === 'order' ? 30 : 20;
     const top = box().scrollTop;
@@ -342,7 +349,7 @@
     paint(`<div class="ar">
       ${topBar('🏁 مسابقة بين الطلاب', 'arenaClose()')}
       <p style="margin:0 0 12px; line-height:1.8; font-size:15px;">لا يعلم الطلاب بشيء حتى تضغط «ادعُهم إلى اللعبة». ولا تغيّر اللعبة نجومهم ولا أرصدتهم ولا دروسهم.</p>
-      <div class="ar-box"><h4>من يشارك؟</h4><div class="ar-chips">${activeStudents().map(x => `<button type="button" class="ar-chip ${setup.stu.has(x.id) ? 'on' : ''}" aria-pressed="${setup.stu.has(x.id)}" onclick="arenaSet('stu', '${x.id}')">${setup.stu.has(x.id) ? '✓ ' : ''}${esc(x.name)} <small>(${getStudentStats(x).totalVerses}★)</small></button>`).join('')}</div></div>
+      <div class="ar-box"><h4>من يشارك؟</h4><div class="ar-chips" style="margin-bottom:8px;">${(full => `<button type="button" class="ar-chip ${full ? 'on' : ''}" id="arAll" aria-pressed="${full}" onclick="arenaSet('all')">${full ? '✓ ' : ''}الكل</button>`)(activeStudents().every(x => setup.stu.has(x.id)))}</div><div class="ar-chips">${activeStudents().map(x => `<button type="button" class="ar-chip ${setup.stu.has(x.id) ? 'on' : ''}" aria-pressed="${setup.stu.has(x.id)}" onclick="arenaSet('stu', '${x.id}')">${setup.stu.has(x.id) ? '✓ ' : ''}${esc(x.name)} <small>(${getStudentStats(x).totalVerses}★)</small></button>`).join('')}</div></div>
       <div class="ar-box"><h4>🔊 تحديات صوتية</h4>${Object.keys(KINDS).filter(k => KINDS[k].v).map(k => kindBtn(k)).join('')}</div>
       <div class="ar-box"><h4>✍️ تحديات مكتوبة، بنصوصك أنت</h4>
         ${Object.keys(KINDS).filter(k => !KINDS[k].v).map(k => { const n = written(k).length; return `<div class="ar-pair">${n >= 3 ? kindBtn(k, `${KINDS[k].desc} (الأسئلة: ${n})`) : `<button type="button" class="ar-chip ar-kind" disabled>${KINDS[k].icon} ${KINDS[k].name}<small>${n ? 'أضف 3 أسئلة على الأقل' : 'فارغة، تنتظر نصوصك'}</small></button>`}<button type="button" class="ar-chip ar-edit" onclick="arenaEdit('${k}')">✏️ ${n ? 'تعديل' : 'أضف'}</button></div>`; }).join('')}
@@ -354,7 +361,7 @@
       ${ids.length && have < 3 ? '<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">لا تكفي الأبيات لهذه اللعبة. قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.</p>' : ''}
       <div class="ar-box"><h4>عدد الأسئلة</h4><div class="ar-chips">${[5, 10, 15].map(x => chip('count', x, x)).join('')}</div>
         <h4 style="margin-top:8px;">مهلة السؤال</h4><div class="ar-chips">${[10, 20, 30, 45, 60].map(x => chip('sec', x, x + ' ث')).join('')}</div></div>
-      <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">📨 ادعُهم إلى اللعبة</button>
+      <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">${ids.length ? '📨 ادعُهم إلى اللعبة' : 'اختر من يشارك'}</button>
       <button type="button" class="ar-ghost" ${have >= 3 ? '' : 'disabled style="opacity:.5;"'} onclick="arenaDemo()">👁️ جرّبها وحدك، ولا يعلم أحد</button>
     </div>`);
   }
@@ -443,7 +450,7 @@
         try {
           const h = await get('head');
           if (!document.getElementById('arDoor')) return clearInterval(door);
-          if (!h) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); } else if (h.st === 'run') arenaGo();
+          if (!h) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); } else if (h.st === 'run' && !held) { if (doorNow()) arenaGo(); else { held = true; doorNow(); } }
         } catch (e) {}
       }, 2000);
     } catch (e) { failed(e); }
@@ -465,18 +472,23 @@
     begin();
   }
 
+  let held = false; // the race has begun while his choice is not allowed: he enters by the button once he changes it
+
   function drawDoor(go, name) {
+    held = false;
     paint(`<div class="ar" id="arDoor" data-name="${esc(name)}" data-go="${go}">
       ${topBar('قبل الدخول', 'arenaClose()')}
       <div style="text-align:center; margin:6px 0 16px;"><p class="ar-ask">هكذا يراك المتسابقون</p><span class="ar-me"></span></div>
       <div class="ar-box" style="text-align:center;"><h4>اختر رمزاً لك (اختياري)</h4>
         <div id="arSigns">${['', ...SIGNS].map(x => `<button type="button" class="ar-av" data-s="${x}" aria-label="${x || 'بلا رمز'}" onclick="arenaSign('${x}')">${x || '<small style="font-size:14px;">بلا</small>'}</button>`).join('')}</div>
         <p style="margin:10px 0 6px; font-size:15px;">أو ضع رمزاً من لوحة المفاتيح:</p>
-        <input class="ar-in" id="arOwn" maxlength="8" autocomplete="off" aria-label="رمز من عندك" placeholder="" oninput="arenaSign(this.value, true)" /></div>
+        <input class="ar-in" id="arOwn" maxlength="8" autocomplete="off" aria-label="رمز من عندك" placeholder="" oninput="arenaSign(this.value, true)" />
+        <p class="ar-no" id="arNoS" role="alert"></p></div>
       <div class="ar-box" style="text-align:center;"><h4>لقبك في اللعبة (اختياري)</h4>
-        <input class="ar-in" id="arNick" maxlength="16" autocomplete="off" aria-label="لقبك في اللعبة" placeholder="اتركه فارغاً ليظهر اسمك" value="${esc(me.w)}" oninput="arenaNick(this.value)" /></div>
+        <input class="ar-in" id="arNick" maxlength="16" autocomplete="off" aria-label="لقبك في اللعبة" placeholder="اتركه فارغاً ليظهر اسمك" value="${esc(me.w)}" oninput="arenaNick(this.value)" />
+        <p class="ar-no" id="arNoN" role="alert"></p></div>
       <p id="arNo" role="alert" style="text-align:center; color:#ffd1a8; font-weight:700; min-height:26px; margin:0 0 8px;"></p>
-      <button type="button" class="ar-go" onclick="${go}">ادخل اللعبة</button>
+      <button type="button" class="ar-go" id="arIn" onclick="arenaPass()">ادخل اللعبة</button>
     </div>`);
     const own = document.getElementById('arOwn');
     own.placeholder = 'مثل: 🎨';
@@ -490,8 +502,16 @@
     el.querySelectorAll('.ar-av').forEach(b => { b.classList.toggle('on', b.dataset.s === me.s); b.setAttribute('aria-pressed', String(b.dataset.s === me.s)); });
     const s = badSign || text ? '' : me.s, w = badNick ? '' : clean(me.w);
     el.querySelector('.ar-me').textContent = (s ? s + ' ' : '') + (w || el.dataset.name);
-    document.getElementById('arNo').textContent = badSign || badNick ? 'لا نختار المخلوقات الحية. اختر غيرها.' : text ? 'الرمز صورة صغيرة لا كلام. اكتب الكلام في خانة اللقب.' : '';
-    return !badSign && !badNick && !text;
+    const ok = !badSign && !badNick && !text, put = (id, t) => { document.getElementById(id).textContent = t; };
+    put('arNoS', badSign ? '⛔ هذا الرمز ممنوع، لأننا لا نختار المخلوقات الحية. غيّره لتدخل.' : text ? '⛔ الرمز صورة صغيرة لا كلام. امسحه، واكتب الكلام في خانة اللقب.' : '');
+    put('arNoN', badNick ? '⛔ هذا اللقب ممنوع، لأننا لا نختار المخلوقات الحية. غيّره لتدخل.' : '');
+    put('arNo', !held ? '' : ok ? '🏁 بدأت المسابقة! ادخل الآن.' : '🏁 بدأت المسابقة! غيّر الممنوع لتدخل.');
+    document.getElementById('arOwn').classList.toggle('bad', badSign || text);
+    document.getElementById('arNick').classList.toggle('bad', badNick);
+    const go = document.getElementById('arIn');
+    go.classList.toggle('shut', !ok);
+    go.textContent = ok ? 'ادخل اللعبة' : '🔒 غيّر الممنوع أولاً';
+    return ok;
   }
 
   window.arenaSign = function (x, own) {
@@ -500,6 +520,19 @@
     doorNow();
   };
   window.arenaNick = function (x) { me.w = x; doorNow(); };
+
+  // Nobody passes with something that is not allowed: he is taken to it, and stays here until he changes it
+  window.arenaPass = function () {
+    const el = document.getElementById('arDoor');
+    if (!el) return;
+    if (doorNow()) return window[el.dataset.go.replace('()', '')]();
+    const bad = el.querySelector('.ar-in.bad');
+    bad.scrollIntoView({ block: 'center' });
+    bad.classList.remove('shake');
+    void bad.offsetWidth;
+    bad.classList.add('shake');
+    try { bad.focus({ preventScroll: true }); } catch (e) {}
+  };
 
   function doorDone() { // what is not allowed simply does not go in
     if (living(me.s) || /[\u0621-\u064Aa-z0-9]/i.test(me.s)) me.s = '';
