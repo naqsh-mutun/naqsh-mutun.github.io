@@ -2677,7 +2677,7 @@
     /* ---------- Notifications while the app is closed ----------
        A small server of the teacher's own (server/) sends them. It is reached by a hash of the class key, never the key.
        With no address here, nothing of this appears or runs. */
-    let PUSH_URL = '';
+    let PUSH_URL = 'https://naqsh-server.azee711z5.workers.dev';
     let pushBusy = false, pushWait = 0, pushWho = null;
     const pushCan = () => !!(PUSH_URL && IS_WEB_LINK && 'serviceWorker' in navigator && window.PushManager && window.Notification && window.crypto && crypto.subtle);
 
