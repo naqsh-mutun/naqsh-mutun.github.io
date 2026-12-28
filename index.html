@@ -1668,6 +1668,11 @@
         }
         flags.mujtahidAdded = true;
       }
+      // The first race was a single one; now there are groups
+      if (!Array.isArray(out.races)) {
+        if (s.race && s.race.in) out.races = [{ id: 'r1', name: 'المجموعة الأولى', on: !!s.race.on, in: { ...s.race.in } }]; else delete out.races;
+      }
+      delete out.race;
       out.flags = flags;
       // An audio saved on a text by the previous version becomes an audio lesson
       out.texts.forEach(t => {
@@ -3248,13 +3253,14 @@
     }
 
     /* ---------- The stars race ----------
-       state.race = { on, in: { studentId: true } }. Only those in it see it, and only names, stars and places. All their
-       stars count. Equal stars share a place, and the next one takes the place right after. */
-    const raceIn = () => { const list = (state.race && state.race.in) || {}; return activeStudents().filter(x => list[x.id]); };
-    const raceOn = () => !!(state.race && state.race.on) && raceIn().length > 1;
+       state.races = [{ id, name, on, in: { studentId: true } }], groups apart from each other. Only those in a group see it,
+       and only names, stars and places. All their stars count. Equal stars share a place, and the next one takes the place
+       right after. A student may be in more than one. */
+    const raceList = () => state.races || [{ id: 'r1', name: 'المجموعة الأولى', on: false, in: raceGuess() }];
+    const raceIn = g => activeStudents().filter(x => (g.in || {})[x.id]);
 
-    function racePlaces() { // [{ stu, stars, place }], place 0: no star yet
-      const list = raceIn().map((stu, i) => ({ stu, i, stars: getStudentStats(stu).stars })).sort((a, b) => b.stars - a.stars || a.i - b.i);
+    function racePlaces(g) { // [{ stu, stars, place }], place 0: no star yet
+      const list = raceIn(g).map((stu, i) => ({ stu, i, stars: getStudentStats(stu).stars })).sort((a, b) => b.stars - a.stars || a.i - b.i);
       let place = 0, last = -1;
       list.forEach(x => { if (x.stars !== last) { place++; last = x.stars; } x.place = x.stars ? place : 0; });
       return list;
@@ -3262,8 +3268,8 @@
 
     const placeName = n => ['لم يبدأ بعد', 'المركز الأول', 'المركز الثاني', 'المركز الثالث', 'المركز الرابع', 'المركز الخامس', 'المركز السادس', 'المركز السابع', 'المركز الثامن', 'المركز التاسع', 'المركز العاشر'][n] || 'المركز ' + n;
 
-    function raceRows(me) {
-      return racePlaces().map(x => `
+    function raceRows(g, me) {
+      return racePlaces(g).map(x => `
         <div class="race-row ${x.place && x.place < 4 ? 'p' + x.place : ''} ${me === x.stu.id ? 'me' : ''}">
           <span class="race-medal" aria-hidden="true">${['▫️', '🥇', '🥈', '🥉'][x.place] || x.place}</span>
           <span class="race-name"><strong>${esc(x.stu.name)}${me === x.stu.id ? ' (أنت)' : ''}</strong><small>${placeName(x.place)}</small></span>
@@ -3272,17 +3278,15 @@
     }
 
     function raceCard(stu) {
-      if (!raceOn() || !state.race.in[stu.id]) return '';
-      return `
+      return raceList().filter(g => g.on && (g.in || {})[stu.id] && raceIn(g).length > 1).map(g => `
         <div class="gold-card race-card">
-          <h3 class="sec-title"><span class="sec-accent"></span>🏆 المنافسة</h3>
-          ${raceRows(stu.id)}
-        </div>`;
+          <h3 class="sec-title"><span class="sec-accent"></span>🏆 ${esc(g.name)}</h3>
+          ${raceRows(g, stu.id)}
+        </div>`).join('');
     }
 
-    function raceSave(change) {
-      const now = state.race || { on: false, in: raceGuess() };
-      state.race = change({ on: !!now.on, in: { ...now.in } });
+    function raceSave(id, change) {
+      state.races = raceList().map(g => { const x = { ...g, in: { ...g.in } }; if (g.id === id) change(x); return x; });
       saveState();
       render();
     }
@@ -3293,38 +3297,86 @@
       return out;
     }
 
-    function raceToggle(id) {
-      raceSave(x => { if (x.in[id]) delete x.in[id]; else x.in[id] = true; return x; });
+    function raceToggle(id, stu) {
+      raceSave(id, g => { if (g.in[stu]) delete g.in[stu]; else g.in[stu] = true; });
     }
 
-    function raceAll() {
+    function raceAll(id) {
       const all = activeStudents();
-      raceSave(x => { const full = all.every(y => x.in[y.id]); x.in = {}; if (!full) all.forEach(y => { x.in[y.id] = true; }); return x; });
+      raceSave(id, g => { const full = all.every(y => g.in[y.id]); g.in = {}; if (!full) all.forEach(y => { g.in[y.id] = true; }); });
     }
 
-    function raceSwitch() {
-      const on = !(state.race && state.race.on);
-      if (on && activeStudents().filter(x => (state.race ? state.race.in : raceGuess())[x.id]).length < 2) return showToast('اختر طالبين على الأقل.');
-      raceSave(x => { x.on = on; return x; });
-      showToast(on ? 'بدأت المنافسة، وتظهر للمشاركين في صفحتهم الرئيسية' : 'أُوقفت المنافسة واختفت عن الطلاب');
+    function raceSwitch(id) {
+      const g = raceList().find(x => x.id === id);
+      if (!g) return;
+      if (!g.on && raceIn(g).length < 2) return showToast('اختر طالبين على الأقل.');
+      raceSave(id, x => { x.on = !g.on; });
+      showToast(g.on ? 'أُوقفت المنافسة واختفت عن طلابها' : 'بدأت المنافسة، وتظهر لطلابها في صفحتهم الرئيسية');
+    }
+
+    function raceDelete(id) {
+      const g = raceList().find(x => x.id === id);
+      if (g) askConfirm('حذف المجموعة', `تُحذف «${g.name}» وتختفي عن طلابها. نجومهم وحفظهم لا تتغير.`, 'نعم، احذفها', () => {
+        state.races = raceList().filter(x => x.id !== id);
+        saveState();
+        render();
+      });
+    }
+
+    function openRaceName(id) { // no id: a new group
+      const g = raceList().find(x => x.id === id), n = raceList().length;
+      openModal(`
+        <div class="modal-head">
+          <h3 class="sec-title" style="margin:0;">${g ? '🏷️ اسم المجموعة' : '➕ مجموعة جديدة'}</h3>
+          <button class="btn-soft btn-sm" onclick="closeModal()" aria-label="إغلاق">✕</button>
+        </div>
+        <label class="field-label" for="raceName">اسم المجموعة (يراه طلابها)</label>
+        <input type="text" id="raceName" maxlength="40" value="${esc(g ? g.name : 'المجموعة ' + (['الأولى', 'الثانية', 'الثالثة', 'الرابعة', 'الخامسة', 'السادسة', 'السابعة', 'الثامنة'][n] || n + 1))}" onfocus="this.select()" />
+        <button type="button" class="btn-primary" style="width:100%; margin-top:12px;" onclick="saveRaceName('${g ? esc(g.id) : ''}')">${g ? 'حفظ' : 'إنشاء، ثم اختيار الطلاب'}</button>`);
+    }
+
+    function saveRaceName(id) {
+      const name = document.getElementById('raceName').value.trim();
+      if (!name) return showToast('اكتب اسم المجموعة');
+      if (raceList().some(x => x.id !== id && x.name === name)) return showToast('هذا الاسم لمجموعة أخرى، اختر غيره.');
+      closeModal();
+      if (id) return raceSave(id, g => { g.name = name; });
+      const g = { id: newMediaId('r'), name, on: false, in: {} };
+      state.races = raceList().concat(g);
+      Object.keys(folds).forEach(k => { if (k.slice(0, 5) === 'race_') delete folds[k]; });
+      folds['race_' + g.id] = true;
+      saveState();
+      render();
     }
 
     function renderRaceView() {
-      const all = activeStudents(), list = state.race ? state.race.in : raceGuess(), n = all.filter(x => list[x.id]).length, on = !!(state.race && state.race.on), full = all.length > 0 && n === all.length;
+      const all = activeStudents(), groups = raceList();
       const chip = (yes, act, text) => `<button type="button" class="btn-${yes ? 'primary' : 'soft'} btn-sm" aria-pressed="${yes}" onclick="${act}">${yes ? '✓ ' : ''}${text}</button>`;
+      const inside = g => {
+        const n = raceIn(g).length;
+        return `
+          ${g.on && n > 1 ? `<div style="margin:8px 0 14px;">${raceRows(g, '')}</div>` : ''}
+          <div style="font-weight:700; margin:8px 0 6px;">من يشارك؟</div>
+          <div class="chip-row" style="margin-bottom:8px;">${chip(all.length > 0 && n === all.length, `raceAll('${esc(g.id)}')`, 'الكل')}</div>
+          <div class="chip-row" style="margin-bottom:14px;">${all.map(x => chip(!!g.in[x.id], `raceToggle('${esc(g.id)}', '${x.id}')`, esc(x.name))).join('')}</div>
+          <button type="button" class="${g.on ? 'btn-soft' : 'btn-gold'}" style="width:100%;" onclick="raceSwitch('${esc(g.id)}')">${g.on ? '⏸️ إيقاف المنافسة وإخفاؤها' : '🏁 ابدأ المنافسة'}</button>
+          ${g.on && n < 2 ? '<p style="margin:8px 0 0; font-size:14px; color:var(--danger);">لا تظهر حتى يكون فيها طالبان على الأقل.</p>' : ''}
+          <div style="display:flex; flex-wrap:wrap; gap:8px; margin-top:10px;">
+            <button type="button" class="btn-soft btn-sm" onclick="openRaceName('${esc(g.id)}')">🏷️ تغيير الاسم</button>
+            <button type="button" class="btn-danger btn-sm" onclick="raceDelete('${esc(g.id)}')">🗑️ حذف المجموعة</button>
+          </div>`;
+      };
       return `
         <div class="gold-card">
-          <h3 class="sec-title"><span class="sec-accent"></span>من يشارك؟</h3>
-          <div class="chip-row" style="margin-bottom:8px;">${chip(full, 'raceAll()', 'الكل')}</div>
-          <div class="chip-row" style="margin-bottom:14px;">${all.map(x => chip(!!list[x.id], `raceToggle('${x.id}')`, esc(x.name))).join('')}</div>
-          <button type="button" class="${on ? 'btn-soft' : 'btn-gold'}" style="width:100%;" onclick="raceSwitch()">${on ? '⏸️ إيقاف المنافسة وإخفاؤها' : '🏁 ابدأ المنافسة'}</button>
-          <p style="margin:10px 0 0; font-size:14px; line-height:1.8; color:var(--text-muted);">${on ? (n > 1 ? '✓ تعمل الآن. يراها المشاركون وحدهم، وتُحسب كل نجومهم.' : 'لا تظهر حتى يكون فيها طالبان على الأقل.') : 'متوقفة، ولا يراها أحد من الطلاب.'}</p>
-        </div>
-        ${on && n > 1 ? `
-          <div class="gold-card">
-            <h3 class="sec-title"><span class="sec-accent"></span>🏆 الترتيب الآن</h3>
-            ${raceRows('')}
-          </div>` : ''}`;
+          <h3 class="sec-title"><span class="sec-accent"></span>🏆 مجموعات المنافسة</h3>
+          <p style="margin:0 0 12px; font-size:14px; line-height:1.8; color:var(--text-muted);">كل مجموعة ترتيبها وحدها، ولا يراها إلا طلابها. وتُحسب كل نجومهم.</p>
+          ${groups.map(g => {
+            const list = raceIn(g), sub = `${g.on ? '<span style="color:var(--emerald); font-weight:700;">✓ تعمل</span>' : 'متوقفة'} · ${list.length ? list.map(x => esc(x.name)).join('، ') : 'بلا طلاب'}`;
+            return groups.length === 1 ? `<div class="fold on"><div style="padding:12px 14px 0;"><strong style="font-size:17px;">${esc(g.name)}</strong><div class="sr-sub">${sub}</div></div><div class="fold-body" style="border-top:0;">${inside(g)}</div></div>`
+              : foldRow('race_' + g.id, esc(g.name), sub, () => inside(g));
+          }).join('') || '<p style="margin:0 0 12px;">لا مجموعات بعد.</p>'}
+          <button type="button" class="btn-primary" style="width:100%; margin-top:6px;" onclick="openRaceName('')">➕ مجموعة جديدة</button>
+        </div>`;
     }
 
     function drawGameModal() {
