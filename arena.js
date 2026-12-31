@@ -407,7 +407,7 @@
     await clock();
     g.head.at = now();
     try { await put('', g); } catch (e) { G = null; return showToast('تعذّرت الدعوة، تأكد من اتصال الإنترنت.'); }
-    pushCall({ do: 'note', id: g.head.id, to: g.head.to, ttl: 900, go: 'home', title: '🏁 دعاك المعيّد إلى لعبة', body: 'افتح نقش وادخل الآن.' });
+    pushCall({ do: 'note', id: g.head.id, to: g.head.to, ttl: 900, go: 'home', title: '🏁 دعاك المعيد إلى لعبة', body: 'افتح نقش وادخل الآن.' });
     if (qs.length < setup.count) showToast(`عدد الأسئلة ${qs.length}، بحسب المتاح.`);
     begin();
   };
@@ -451,7 +451,7 @@
         try {
           const h = await get('head');
           if (!document.getElementById('arDoor')) return clearInterval(door);
-          if (!h) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); } else if (h.st === 'run' && !held) { if (doorNow()) arenaGo(); else { held = true; doorNow(); } }
+          if (!h) { arenaClose(); showToast('أنهى المعيد اللعبة. بارك الله فيك.'); } else if (h.st === 'run' && !held) { if (doorNow()) arenaGo(); else { held = true; doorNow(); } }
         } catch (e) {}
       }, 2000);
     } catch (e) { failed(e); }
@@ -655,7 +655,7 @@
       const [h, l] = await Promise.all([get('head'), get('live')]);
       if (G !== g) return;
       if (!h) { // the teacher has ended it
-        if (!g.host) { arenaClose(); showToast('أنهى المعيّد اللعبة. بارك الله فيك.'); }
+        if (!g.host) { arenaClose(); showToast('أنهى المعيد اللعبة. بارك الله فيك.'); }
       } else if (h.id !== g.head.id) { // another round
         if (g.host) return;
         if (!h.to.includes(g.me)) { arenaClose(); return; }
@@ -766,7 +766,7 @@
       <div class="ar-box" style="text-align:center;"><h4>${g.host ? `دخل ${inn.length} من ${g.head.to.length}` : 'بانتظار اكتمال المتسابقين'}</h4>
         ${g.head.to.map(id => `<div class="ar-seat ${g.live.p[id] ? 'in' : 'out'}"><i>${g.live.p[id] ? face(id).s || '✓' : '⏳'}</i><strong>${esc(face(id).w || nameOf(id))}</strong>${g.host && face(id).w ? `<br><small>${esc(nameOf(id))}</small><br><button type="button" class="ar-x" style="padding:4px 9px; font-size:13px; margin-top:4px;" onclick="arenaUnname('${id}')">احذف اللقب</button>` : ''}${g.live.p[id] && soundsOf(g.qs).length && !g.live.p[id].ok ? '<br><small>⏳ يجهز الصوت</small>' : ''}</div>`).join('')}</div>
       ${g.me ? `
-        <p style="text-align:center; font-size:17px;">يبدأ المعيّد السباق بعد قليل..</p>` : ''}
+        <p style="text-align:center; font-size:17px;">يبدأ المعيد السباق بعد قليل..</p>` : ''}
       ${g.host ? `<p style="text-align:center; line-height:1.8;">يظهر لهم مربع «لعبة» مكان «درسي» في صفحتهم الرئيسية. ابدأ حين يدخل من تريد${soundsOf(g.qs).length ? '، وتختفي عنهم «يجهز الصوت»' : ''}.</p>
         <button type="button" class="ar-go" ${inn.length ? '' : 'disabled'} onclick="arenaStart()">🏁 ابدأ السباق</button>
         <button type="button" class="ar-ghost" onclick="arenaStop()">إلغاء اللعبة وإخفاؤها عنهم</button>` : ''}
