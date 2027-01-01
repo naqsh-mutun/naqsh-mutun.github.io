@@ -1069,6 +1069,17 @@
     .lbox span { font-size: 30px; line-height: 1.2; }
     .lbox strong { font-size: 15.5px; }
     .lbox small { font-size: 13px; color: var(--text-muted); font-weight: 400; }
+    .sheet-box { border: 1.5px solid var(--gold-border); border-radius: 14px; margin: 12px 0; overflow: hidden; background: #fffdf8; }
+    .sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; color: var(--emerald); }
+    .sheet-pages { max-height: 46vh; overflow: auto; -webkit-overflow-scrolling: touch; background: #fff; }
+    .sheet-pages .sheet { display: block; width: 100%; max-width: none; min-height: 80px; margin: 0 0 6px; }
+    .sheet-pages.big .sheet { width: 190%; }
+    .sheet-pick { border: 1.5px dashed var(--gold-border); border-radius: 14px; padding: 12px; }
+    .sheet-thumbs { display: flex; flex-wrap: wrap; max-height: 300px; overflow: auto; margin: 0 -4px 8px; }
+    .sheet-thumbs button { display: block; width: 78px; padding: 3px; margin: 4px; border: 2.5px solid var(--gold-border); border-radius: 10px; background: #fff; color: #5d5743; min-height: 0; text-align: center; }
+    .sheet-thumbs button.on { border-color: var(--emerald); background: var(--emerald-light); }
+    .sheet-thumbs img { display: block; width: 100%; height: 92px; object-fit: contain; object-position: top; background: #fff; }
+    .sheet-thumbs small { font-weight: 800; }
     .race-row { display: flex; align-items: center; padding: 9px 12px; border-radius: 14px; border: 1.5px solid var(--gold-border); background: #fffdf8; margin-bottom: 8px; }
     .race-row:last-child { margin-bottom: 0; }
     .race-row.p1 { background: #fbeec4; border-color: #d9b24c; }
@@ -1949,14 +1960,15 @@
         try { who = JSON.parse(safeStorageGet(listKey) || '[]'); } catch (e) {}
         who = [session.studentId, ...who.filter(x => x !== session.studentId)].slice(0, 6);
         safeStorageSet(listKey, JSON.stringify(who));
-        const want = new Set();
+        const want = new Set(), pages = new Set();
         who.map(id => state.students.find(x => x.id === id)).filter(Boolean).forEach(st => {
           const p = currentPortion(st), now = (p && p.lesson) || lessonForPortion(st, p);
-          [now, ...lessonsOf(st).slice(0, 5), ...waitingLessons(st.id).slice(0, 5)].filter(Boolean).forEach(l => { const id = lessonAudioId(l); if (id) want.add(id); });
+          [now, ...lessonsOf(st).slice(0, 5), ...waitingLessons(st.id).slice(0, 5)].filter(Boolean).forEach(l => { const id = lessonAudioId(l); if (id) want.add(id); (l.sheets || []).forEach(x => { want.add(x); pages.add(x); }); });
         });
         let news = false;
         for (const id of want) {
           if (savedAudio.has(id)) continue;
+          if (pages.has(id)) { await fetchSheet(id, true).catch(() => {}); continue; }
           await fetchAudio(id, true);
           news = news || savedAudio.has(id);
         }
@@ -2109,7 +2121,8 @@
       const ids = new Set();
       state.texts.forEach(t => { if (t.audioId) ids.add(t.audioId); });
       state.submissions.forEach(s => subAudios(s).forEach(id => ids.add(id)));
-      (state.lessons || []).forEach(l => { if (l.audioId) ids.add(l.audioId); });
+      (state.lessons || []).forEach(l => { if (l.audioId) ids.add(l.audioId); (l.sheets || []).forEach(id => ids.add(id)); });
+      Object.values(state.sheets || {}).forEach(list => list.forEach(x => ids.add(x.id)));
       Object.values(state.recitations || {}).forEach(list => (Array.isArray(list) ? list : []).forEach(r => { if (r && r.audioId) ids.add(r.audioId); }));
       msgs.forEach(m => { if (m.audioId) ids.add(m.audioId); });
       return Array.from(ids);
@@ -4510,7 +4523,7 @@
           <div style="border:1.5px solid var(--gold-border); border-radius:14px; padding:12px; margin-bottom:12px; background:#fffdf8;">
             <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:8px;">
               <strong style="font-size:17px; color:var(--emerald);">الورد ${i + 1}</strong>
-              <button type="button" class="btn-danger btn-sm" aria-label="حذف الورد ${i + 1}" onclick="sched.touched=true;sched.rows.splice(${i}, 1);renderSchedule()">🗑️</button>
+              <button type="button" class="btn-danger btn-sm" aria-label="حذف الورد ${i + 1}" onclick="sched.touched=true;sheetJob=null;sched.rows.splice(${i}, 1);renderSchedule()">🗑️</button>
             </div>
             <select aria-label="المتن" onchange="schedVerses(${i}, 'textId', this.value)">${state.texts.map(t => `<option value="${esc(t.id)}" ${t.id === q.textId ? 'selected' : ''}>${esc(t.title)}</option>`).join('')}</select>
             <div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:10px 0;">
@@ -4520,6 +4533,7 @@
             </div>
             ${tx ? `<div class="book-font" style="color:var(--text-muted); margin-bottom:6px;">${esc(tx)}</div>` : ''}
             <div style="font-size:13.5px; margin-bottom:8px; color:${v ? 'var(--text-muted)' : 'var(--danger)'};">${v ? '🎧 ' + esc(voiceName(v)) : '⚠️ لا صوت مقسّم لهذه الأبيات، فلن يسمعها'}</div>
+            ${sheetSpot('row' + i)}
             ${whenInputs(q.day, q.time, `sched.touched=true;sched.rows[${i}].day=this.value;renderSchedule()`, `sched.touched=true;sched.rows[${i}].time=this.value;renderSchedule()`)}
           </div>`;
         }).join('')}
@@ -4536,11 +4550,13 @@
       if (!cloudReady) return showToast('لا يوجد اتصال بالبيانات الآن؛ تأكد من الإنترنت ثم أعد المحاولة.');
       const bad = v.rows.findIndex(q => !(whenOf(q.day, q.time) > serverNow()));
       if (bad >= 0) return showToast(`موعد الورد ${bad + 1} مضى، فاختر موعداً آخر.`);
+      if (sheetJob && /^row/.test(sheetJob.key)) return showToast('انتظر حتى يكتمل رفع النص، أو ألغه.');
+      const pages = v.rows.map((q, i) => sheetsOf('row' + i));
       v.busy = true;
       renderSchedule();
       const to = Array.from(v.stu), t0 = Date.now(), made = v.rows.map((q, i) => {
         const shown = voicesFor(q.textId, q.from, q.to).length, other = !shown && recitationsOf(q.textId).find(x => voicesFor(q.textId, q.from, q.to, x.id).includes(x));
-        return { id: newMediaId('le'), textId: q.textId, from: q.from, to: q.to, recId: other ? other.id : '', parts: [], studentIds: to, audioId: '', audioName: '', createdAt: t0 + i, at: whenOf(q.day, q.time) };
+        return { id: newMediaId('le'), textId: q.textId, from: q.from, to: q.to, recId: other ? other.id : '', parts: [], sheets: pages[i], studentIds: to, audioId: '', audioName: '', createdAt: t0 + i, at: whenOf(q.day, q.time) };
       });
       state.lessons.push(...made);
       safeStorageSet('naqsh_sched_time', v.rows[0].time);
@@ -4621,7 +4637,7 @@
         : state.submissions.filter(s => s.studentId === (stu ? stu.id : ''));
       const lessonsSorted = state.lessons.filter(isDue).sort((a, b) => lessonAt(b) - lessonAt(a));
       const nameOf = id => { const x = state.students.find(s => s.id === id); return x ? x.name : ''; };
-      const groups = [], dayOf = t => new Date(t).toDateString(), groupKey = x => [x.studentId, x.textId, dayOf(x.createdAt), x.status, x.gradedAt || (x.status === 'graded' ? x.id : '')].join('|');
+      const groups = [], dayOf = t => new Date(t).toDateString(), groupKey = x => x.id;
       const byKey = {};
       visibleSubs.slice().sort((a, b) => b.createdAt - a.createdAt).forEach(x => { const k = groupKey(x); if (byKey[k]) byKey[k].push(x); else groups.push(byKey[k] = [x]); });
       // The teacher has two boxes: what waits for him, and what he has graded. A recitation graded in part is in both,
@@ -5017,11 +5033,41 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       document.getElementById('pass_' + id).dataset.touched = '1';
     }
 
+    /* ---------- Pausing a recording and going on with it: the teacher's recorders only ---------- */
+    const HOLDS = {
+      note: { rec: () => noteRec, draw: () => drawNote(noteRec.id) },
+      msg: { rec: () => msgRec, draw: () => render() },
+      les: { rec: () => lessonRec, draw: () => renderLessonAudioBox() },
+      sg: { rec: () => sgRec, draw: () => { document.getElementById('sgHold').innerHTML = holdBtn('sg'); } },
+      ed: { rec: () => segEd && segEd.rec, draw: () => renderSeg() }
+    };
+
+    function held(k) {
+      const x = HOLDS[k].rec();
+      return !!(x && x.recorder.state === 'paused');
+    }
+
+    function holdBtn(k) {
+      if (!HOLDS[k].rec() || typeof MediaRecorder === 'undefined' || !MediaRecorder.prototype.pause) return '';
+      return `<button type="button" class="btn-${held(k) ? 'gold' : 'outline'} btn-sm" onclick="toggleHold('${k}')">${held(k) ? '▶️ أكمل التسجيل' : '⏸️ توقف مؤقت'}</button>`;
+    }
+
+    function toggleHold(k) {
+      const x = HOLDS[k].rec(), now = Date.now();
+      if (!x) return;
+      try {
+        if (x.recorder.state === 'paused') { x.recorder.resume(); x.rest = (x.rest || 0) + now - x.heldAt; x.heldAt = 0; }
+        else if (x.recorder.state === 'recording') { x.recorder.pause(); x.heldAt = now; }
+      } catch (e) {}
+      HOLDS[k].draw();
+    }
+
     function noteHtml(id) {
       const rec = noteRec && noteRec.id === id;
       return `<div ${rec || notes[id] ? 'data-touched="1"' : ''} style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-          <button type="button" class="btn-${rec ? 'danger' : 'outline'} btn-sm" onclick="toggleNote('${id}')">${rec ? '⏹ أوقف التسجيل' : notes[id] ? '🎙️ أعد التسجيل' : '🎙️ قيّم بصوتك'}</button>
-          ${rec ? '<span style="color:var(--danger, #b3261e); font-weight:700;">● يسجّل الآن</span>' : ''}
+          <button type="button" class="btn-${rec ? 'danger' : 'outline'} btn-sm" onclick="toggleNote('${id}')">${rec ? '⏹ أنهِ التسجيل' : notes[id] ? '🎙️ أعد التسجيل' : '🎙️ قيّم بصوتك'}</button>
+          ${rec ? holdBtn('note') : ''}
+          ${rec ? `<span style="color:var(--danger); font-weight:700;">${held('note') ? '⏸️ متوقف، أكمل متى شئت' : '● يسجّل الآن'}</span>` : ''}
           ${!rec && !notes[id] ? `<label class="btn btn-soft btn-sm">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="noteFile('${id}', this)" /></label>` : ''}
           ${!rec && notes[id] ? `<audio controls src="${esc(notes[id])}" style="flex:1 1 180px; min-width:0; height:42px;"></audio><button type="button" class="btn-danger btn-sm" onclick="dropNote('${id}')" aria-label="حذف التسجيل">🗑️</button>` : ''}
         </div>`;
@@ -6954,6 +7000,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (m) m.classList.remove('open');
       dropPrintedCards();
       pendingConfirm = null;
+      sheetJob = null;
+      Object.keys(sheetOpen).forEach(k => { delete sheetOpen[k]; });
       stopVersePlayer();
       stopSegEditor();
       stopSend();
@@ -7208,7 +7256,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         }
         if (stu) picked.add(stu.id);
       }
-      lessonDraft = { lessonId: l ? l.id : '', pendingAudio: null, existingAudioId: l ? l.audioId : '', audioName: l ? (l.audioName || '') : '' };
+      lessonDraft = { lessonId: l ? l.id : '', pendingAudio: null, existingAudioId: l ? l.audioId : '', audioName: l ? (l.audioName || '') : '', sheets: l && l.sheets ? l.sheets.slice() : [] };
       openModal(`
         <div class="modal-head">
           <h3 class="sec-title" style="margin:0;">${l ? '✏️ تعديل درس صوتي' : '🎧 درس صوتي جديد'}</h3>
@@ -7217,7 +7265,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         <form onsubmit="saveLessonForm(event)" style="display:flex; flex-direction:column; gap:12px;">
           <div>
             <label class="field-label" for="leText">المنظومة</label>
-            <select id="leText" onchange="renderLessonAudioBox()">
+            <select id="leText" onchange="renderLessonAudioBox();drawSheets('les')">
               ${state.texts.map(t => `<option value="${t.id}" ${t.id === textId ? 'selected' : ''}>${esc(t.title)} (${Number(t.verses) || 0})</option>`).join('')}
             </select>
           </div>
@@ -7252,6 +7300,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
           <div>
             <div class="field-label">🔊 الصوت</div>
             <div id="lessonAudioBox" style="border:1.5px dashed var(--gold-border); border-radius:12px; padding:12px; background:#fffdf8; display:flex; flex-direction:column; gap:10px;"></div>
+            <div data-pick="les" style="margin:10px 0;"></div>
           </div>
           <div style="display:flex; gap:8px; justify-content:flex-end;">
             <button type="button" class="btn-soft" onclick="closeModal()">إلغاء</button>
@@ -7260,6 +7309,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         </form>
       `);
       renderLessonAudioBox();
+      drawSheets('les');
     }
 
     function renderLessonAudioBox() {
@@ -7268,7 +7318,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       const q = lessonRange();
       let html = '';
       if (lessonRec) {
-        html = `<div class="note-warn" style="margin:0;">🔴 جارٍ التسجيل... اضغط «إيقاف التسجيل» عند الانتهاء.</div>`;
+        html = `<div class="note-warn" style="margin:0;">${held('les') ? '⏸️ التسجيل متوقف، أكمله متى شئت.' : '🔴 جارٍ التسجيل... اضغط «أنهِ التسجيل» عند الانتهاء.'}</div>`;
       } else if (lessonDraft.pendingAudio) {
         const a = lessonDraft.pendingAudio;
         html = `
@@ -7292,8 +7342,9 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       html += `
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" class="btn-${lessonRec ? 'danger' : 'outline'} btn-sm" onclick="toggleLessonRecording()">
-            ${lessonRec ? '⏹ إيقاف التسجيل' : '🎙️ تسجيل صوت'}
+            ${lessonRec ? '⏹ أنهِ التسجيل' : '🎙️ تسجيل صوت'}
           </button>
+          ${holdBtn('les')}
           ${lessonRec ? '' : `
             <label class="btn btn-soft btn-sm" style="cursor:pointer;">
               📁 رفع ملف صوتي
@@ -7358,7 +7409,9 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     async function saveLessonForm(e) {
       e.preventDefault();
       if (savingLesson) return;
-      if (lessonRec) return showToast('أوقف التسجيل أولاً ثم احفظ.');
+      if (lessonRec) return showToast('أنهِ التسجيل أولاً ثم احفظ.');
+      if (sheetJob && sheetJob.key === 'les') return showToast('انتظر حتى يكتمل رفع النص، أو ألغه.');
+      const sheets = sheetsOf('les');
       const textId = document.getElementById('leText').value;
       const t = getTextById(textId);
       if (!t) return showToast('اختر المنظومة');
@@ -7392,11 +7445,11 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         audioName = '';
       }
       if (existing) {
-        Object.assign(existing, { textId, from, to, studentIds, audioId, audioName });
+        Object.assign(existing, { textId, from, to, studentIds, audioId, audioName, sheets });
         delete existing.parts;
         delete existing.recId;
       } else {
-        state.lessons.push({ id: newMediaId('le'), textId, from, to, studentIds, audioId, audioName, createdAt: Date.now() });
+        state.lessons.push({ id: newMediaId('le'), textId, from, to, studentIds, audioId, audioName, sheets, createdAt: Date.now() });
       }
       saveState();
       if (!existing) pushCall({ do: 'note', id: newMediaId('ln'), to: studentIds, title: '🎧 درس جديد من المعيد', body: portionLabel(textId, from, to), go: 'lessons' });
@@ -7456,8 +7509,215 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       return 'hurras_alkanz_voice_' + (session && session.studentId || 'teacher') + '_' + textId;
     }
 
+    /* ---------- The text that comes with the sound ----------
+       The teacher adds a PDF or a picture; its pages are kept as pictures in state.sheets[textId] = [{ id }], and a lesson
+       names those it shows in lesson.sheets. A lesson that names none has the sound alone. */
+    const sheetCache = {}, sheetOpen = {}, SHEET_GIF = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
+    const isPicture = d => typeof d === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(d);
+    let sheetJob = null; // { key, pdf, n, thumbs, pick, busy }
+
+    async function fetchSheet(id, keep) {
+      const put = async d => { if (keep && !savedAudio.has(id)) try { await boxDo('audio', 'readwrite', o => o.put(d, id)); savedAudio.add(id); } catch (e) {} };
+      if (sheetCache[id]) { await put(sheetCache[id]); return sheetCache[id]; }
+      let d = '';
+      try { d = await boxDo('audio', 'readonly', o => o.get(id)); } catch (e) {}
+      if (!isPicture(d)) {
+        const res = await fetch(mediaEndpoint(id), { cache: 'no-store' }), m = res.ok ? await res.json() : null;
+        d = m && m.data;
+        if (!isPicture(d)) throw new Error('sheet');
+        await put(d);
+      }
+      return sheetCache[id] = d;
+    }
+
+    // A page appears as an empty picture first, and asks for its own content once it is on the screen
+    const sheetImg = (id, more = '') => `<img class="sheet" alt="صفحة من نص الدرس" src="${sheetCache[id] || SHEET_GIF}" data-sheet="${esc(id)}" onload="sheetIn(this)" ${more} />`;
+
+    function sheetIn(img) {
+      if (img.dataset.got || sheetCache[img.dataset.sheet] === img.src) return;
+      img.dataset.got = '1';
+      fetchSheet(img.dataset.sheet).then(d => { img.src = d; }, () => {
+        const p = document.createElement('p');
+        p.className = 'sr-sub';
+        p.textContent = 'تعذّر تحميل الصفحة؛ تأكد من الإنترنت ثم افتح الدرس من جديد.';
+        if (img.parentNode) img.parentNode.replaceChild(p, img);
+      });
+    }
+
+    function sheetsHtml(ids) {
+      if (!ids || !ids.length) return '';
+      return `
+        <div class="sheet-box">
+          <div class="sheet-head"><strong>📄 النص</strong><button type="button" class="btn-soft btn-sm" onclick="const b=this.parentNode.nextElementSibling;const on=b.classList.toggle('big');this.textContent=on?'➖ تصغير':'➕ تكبير'">➕ تكبير</button></div>
+          <div class="sheet-pages">${ids.map(id => sheetImg(id)).join('')}</div>
+        </div>`;
+    }
+
+    function sheetsFor(textId, from, to) { // those of his lessons at these verses
+      const stu = session && session.role === 'student' ? getActiveStudent() : null, out = [];
+      if (stu) lessonsOf(stu).filter(l => l.textId === textId && Number(l.from) <= to && Number(l.to) >= from).sort((a, b) => a.from - b.from)
+        .forEach(l => (l.sheets || []).forEach(id => { if (!out.includes(id)) out.push(id); }));
+      return out;
+    }
+
+    // The place in a window where the teacher chooses pages: 'send', 'les', or a row of the schedule
+    function sheetOwner(key) {
+      if (key === 'send') return sn && { o: sn, textId: sn.textId };
+      if (key === 'les') { const t = document.getElementById('leText'); return lessonDraft && t && { o: lessonDraft, textId: t.value }; }
+      const q = sched && sched.rows[Number(key.slice(3))];
+      return q && { o: q, textId: q.textId };
+    }
+
+    const sheetList = textId => (state.sheets || {})[textId] || [];
+    function sheetsOf(key) { // what is chosen, of this poem only
+      const w = sheetOwner(key), all = w ? sheetList(w.textId).map(x => x.id) : [];
+      return w ? all.filter(id => (w.o.sheets || []).includes(id)) : [];
+    }
+
+    function sheetPick(key) {
+      const w = sheetOwner(key);
+      if (!w) return '';
+      const all = sheetList(w.textId), on = sheetsOf(key), job = sheetJob && sheetJob.key === key ? sheetJob : null;
+      if (!on.length && !job && !sheetOpen[key]) return `<button type="button" class="btn-outline btn-sm" onclick="sheetOpen['${key}']=true;drawSheets('${key}')">📄 أضف نصاً مع الصوت (اختياري)</button>`;
+      const pages = job && job.thumbs ? `
+        <p style="margin:0 0 8px; font-weight:700;">في الملف ${job.n} صفحة. المس ما تريد إضافته:</p>
+        <div class="sheet-thumbs">${job.thumbs.map((d, i) => `<button type="button" class="${job.pick.has(i) ? 'on' : ''}" aria-pressed="${job.pick.has(i)}" aria-label="صفحة ${i + 1}" onclick="sheetPage(${i})"><img src="${d}" alt="" /><small>${job.pick.has(i) ? '✓ ' : ''}${i + 1}</small></button>`).join('')}</div>
+        <div style="display:flex; flex-wrap:wrap; gap:8px;"><button type="button" class="btn-gold btn-sm" ${job.pick.size && !job.busy ? '' : 'disabled'} onclick="sheetTake()">${job.busy ? '⏳ ' + esc(job.busy) : `➕ أضف المختارة (${job.pick.size})`}</button>
+          <button type="button" class="btn-soft btn-sm" ${job.busy ? 'disabled' : ''} onclick="sheetDrop()">إلغاء</button></div>` : '';
+      return `
+        <div class="sheet-pick">
+          <strong>📄 النص مع الصوت</strong>
+          ${job ? pages || `<p style="margin:6px 0 0;">⏳ ${esc(job.busy)}</p>` : `
+            <p class="sr-sub" style="margin:0 0 8px;">${!all.length ? 'أضف ملف PDF أو صورة للنص، فيظهر للطالب عند تشغيل الصوت.' : on.length ? `تظهر ${on.length === 1 ? 'صفحة واحدة' : on.length === 2 ? 'صفحتان' : on.length + ' صفحات'} مع هذا الدرس.` : 'المس الصفحات التي تظهر مع هذا الدرس. وإن لم تختر شيئاً وصل الصوت بمفرده.'}</p>
+            ${all.length ? `<div class="sheet-thumbs">${all.map((x, i) => `<button type="button" class="${on.includes(x.id) ? 'on' : ''}" aria-pressed="${on.includes(x.id)}" aria-label="صفحة ${i + 1}" onclick="sheetToggle('${key}', '${esc(x.id)}')">${sheetImg(x.id)}<small>${on.includes(x.id) ? '✓ ' : ''}${i + 1}</small></button>`).join('')}</div>` : ''}
+            <div style="display:flex; flex-wrap:wrap; gap:8px;">
+              <label class="btn btn-outline btn-sm">➕ ملف PDF أو صورة<input type="file" accept="application/pdf,.pdf,image/*" style="display:none;" onchange="sheetFile('${key}', this)" /></label>
+              ${on.length ? `<button type="button" class="btn-soft btn-sm" onclick="sheetNone('${key}')">بلا نص</button><button type="button" class="btn-danger btn-sm" onclick="sheetErase('${key}', this)">🗑️ حذف المختارة نهائياً</button>` : ''}
+            </div>`}
+        </div>`;
+    }
+
+    const sheetSpot = key => `<div data-pick="${key}" style="margin:10px 0;">${sheetPick(key)}</div>`;
+    function drawSheets(key) {
+      const el = document.querySelector(`[data-pick="${key}"]`);
+      if (el) el.innerHTML = sheetPick(key);
+    }
+
+    function sheetSet(key, ids) {
+      const w = sheetOwner(key);
+      if (w) { w.o.sheets = ids; if (sched && w.o !== sn && w.o !== lessonDraft) sched.touched = true; }
+      drawSheets(key);
+    }
+    const sheetToggle = (key, id) => { const on = sheetsOf(key); sheetSet(key, on.includes(id) ? on.filter(x => x !== id) : on.concat(id)); };
+    const sheetNone = key => { delete sheetOpen[key]; sheetSet(key, []); };
+    const sheetDrop = () => { const k = sheetJob && sheetJob.key; sheetJob = null; if (k) drawSheets(k); };
+
+    function sheetErase(key, btn) { // the second touch deletes
+      if (!btn.dataset.sure) { btn.dataset.sure = '1'; btn.textContent = 'تُحذف من كل الدروس. المس مرة أخرى للتأكيد'; return; }
+      const w = sheetOwner(key), gone = sheetsOf(key);
+      state.sheets = { ...state.sheets, [w.textId]: sheetList(w.textId).filter(x => !gone.includes(x.id)) };
+      state.lessons.forEach(l => { if (l.sheets && l.sheets.some(x => gone.includes(x))) l.sheets = l.sheets.filter(x => !gone.includes(x)); });
+      gone.forEach(deleteMedia);
+      saveState();
+      sheetSet(key, []);
+    }
+
+    function shrink(source, w, h, wide, quality) {
+      const c = document.createElement('canvas'), k = Math.min(1, wide / w);
+      c.width = Math.round(w * k); c.height = Math.round(h * k);
+      const g = c.getContext('2d');
+      g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+      g.drawImage(source, 0, 0, c.width, c.height);
+      return c.toDataURL('image/jpeg', quality);
+    }
+
+    async function pdfPage(pdf, n, wide, quality) {
+      const page = await pdf.getPage(n), one = page.getViewport({ scale: 1 }), view = page.getViewport({ scale: wide / one.width }), c = document.createElement('canvas');
+      c.width = Math.round(view.width); c.height = Math.round(view.height);
+      await page.render({ canvas: c, viewport: view, background: '#fff' }).promise;
+      const d = c.toDataURL('image/jpeg', quality);
+      c.width = c.height = 0; // iPads keep little room for canvases
+      return d;
+    }
+
+    async function sheetFile(key, inp) {
+      const file = inp.files[0];
+      inp.value = '';
+      if (!file) return;
+      if (file.size > 40 * 1024 * 1024) return showToast('الملف كبير (الحد 40 ميجا). اقتطع منه صفحات الدرس.');
+      if (!cloudReady) return showToast('تحتاج إضافة النص إلى الإنترنت.');
+      const job = sheetJob = { key, pick: new Set(), busy: 'جارٍ فتح الملف...' }, still = () => sheetJob === job && !!sheetOwner(key);
+      drawSheets(key);
+      try {
+        if (/^image\//.test(file.type)) {
+          const url = URL.createObjectURL(file), img = new Image();
+          await new Promise((ok, bad) => { img.onload = ok; img.onerror = bad; img.src = url; });
+          const d = shrink(img, img.naturalWidth, img.naturalHeight, 1300, 0.82);
+          URL.revokeObjectURL(url);
+          if (still()) await sheetUp(job, [() => d]);
+          return;
+        }
+        await loadScriptOnce('pdf/open.js');
+        job.pdf = await openPdf(new Uint8Array(await file.arrayBuffer()));
+        job.n = job.pdf.numPages;
+        if (!still()) return;
+        if (job.n === 1) { job.pick.add(0); return sheetTake(); }
+        const thumbs = [];
+        for (let i = 1; i <= Math.min(job.n, 80); i++) {
+          job.busy = `جارٍ قراءة الصفحات (${i} من ${Math.min(job.n, 80)})...`;
+          if (i % 5 === 1) drawSheets(key);
+          thumbs.push(await pdfPage(job.pdf, i, 110, 0.6));
+          if (!still()) return;
+        }
+        job.thumbs = thumbs;
+        job.busy = '';
+        if (job.n > 80) showToast('ظهرت أول 80 صفحة من الملف.');
+        drawSheets(key);
+      } catch (e) {
+        if (!still()) return;
+        sheetDrop();
+        showToast(e && e.name === 'PasswordException' ? 'هذا الملف محمي بكلمة سر، فلا يُفتح.' : 'تعذّر فتح الملف؛ جرّب ملف PDF آخر أو صورة للنص.');
+      }
+    }
+
+    function sheetPage(i) {
+      const p = sheetJob.pick;
+      if (p.has(i)) p.delete(i); else if (p.size >= 20) return showToast('أضف 20 صفحة في المرة الواحدة.'); else p.add(i);
+      drawSheets(sheetJob.key);
+    }
+
+    function sheetTake() {
+      const job = sheetJob;
+      return sheetUp(job, Array.from(job.pick).sort((a, b) => a - b).map(i => () => pdfPage(job.pdf, i + 1, 1300, 0.82)));
+    }
+
+    async function sheetUp(job, makers) { // one by one, and chosen for this lesson at once
+      const w = sheetOwner(job.key), done = [];
+      if (!w) return;
+      const textId = w.textId;
+      let ok = true;
+      for (let i = 0; i < makers.length && ok; i++) {
+        job.busy = makers.length > 1 ? `جارٍ الرفع (${i + 1} من ${makers.length})...` : 'جارٍ الرفع...';
+        drawSheets(job.key);
+        try {
+          const d = await makers[i](), id = newMediaId('sh');
+          ok = isPicture(d) && await putMedia(id, { dataUrl: d, name: 'نص', type: 'image/jpeg', size: Math.round(d.length * 0.75) });
+          if (ok) { sheetCache[id] = d; done.push(id); }
+        } catch (e) { ok = false; }
+      }
+      if (done.length) {
+        state.sheets = { ...(state.sheets || {}), [textId]: sheetList(textId).concat(done.map(id => ({ id }))) };
+        saveState();
+        const now = sheetOwner(job.key);
+        if (now && now.o === w.o && now.textId === textId) w.o.sheets = (w.o.sheets || []).concat(done);
+      }
+      if (sheetJob === job) sheetJob = null;
+      drawSheets(job.key);
+      showToast(ok ? 'أُضيف النص إلى الدرس ✓' : done.length ? `أُضيفت ${done.length} من ${makers.length}؛ تأكد من الإنترنت وأضف الباقي.` : 'تعذّر رفع النص؛ تأكد من الإنترنت ثم أعد المحاولة.');
+    }
+
     function lessonPlayerHtml(l, label, big) {
-      if (l.audioId) return mediaPlayerHtml(l.audioId, label, big);
+      if (l.audioId) return mediaPlayerHtml(l.audioId, label, big) + (mediaCache[l.audioId] && session.role === 'student' && l.sheets && l.sheets.length ? `<div style="flex:1 0 100%; width:100%; min-width:0;">${sheetsHtml(l.sheets)}</div>` : '');
       if (!voicesFor(l.textId, l.from, l.to, l.recId).length) return '<span class="badge badge-muted">الصوت المقسّم غير متاح لهذه الأبيات</span>';
       return `<button type="button" class="${big ? 'btn-gold big-btn' : 'btn-outline btn-sm'}" onclick="playLesson('${esc(l.id)}')">🔊 ${esc(label)}</button>`;
     }
@@ -7640,7 +7900,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (v.src) v.src.destroy();
     }
 
-    async function openVersePlayer(textId, from, to, recId = '', starts = []) {
+    async function openVersePlayer(textId, from, to, recId = '', starts = [], sheets = sheetsFor(textId, from, to)) {
       const voices = voicesFor(textId, from, to, recId);
       const r = voices.find(x => x.id === (recId || safeStorageGet(voicePrefKey(textId)))) || voices[0];
       if (!r) return showToast('الصوت المقسّم غير متاح لهذه الأبيات.');
@@ -7654,6 +7914,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         </div>
         <div id="vpVoices"></div>
         <div id="vpSource"></div>
+        ${sheetsHtml(sheets)}
         <div id="vpControls"></div>
       `);
       loadVoice();
@@ -7875,14 +8136,14 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       }
       if (!l) return showToast('هذا الدرس غير متاح الآن؛ ربما حذفه المعيد.');
       if (l.audioId) return setTab('lessons');
-      openVersePlayer(l.textId, Number(l.from), Number(l.to), l.recId || '', l.parts);
+      openVersePlayer(l.textId, Number(l.from), Number(l.to), l.recId || '', l.parts, l.sheets || []);
     }
 
     function editLesson(id) {
       const l = state.lessons.find(x => x.id === id);
       if (!l) return;
       if (l.audioId || !voicesFor(l.textId, l.from, l.to, l.recId).length) return openLessonModal(id);
-      openSend({ lessonId: id, textId: l.textId, recId: l.recId, from: Number(l.from), to: Number(l.to), parts: l.parts, students: l.studentIds });
+      openSend({ lessonId: id, textId: l.textId, recId: l.recId, from: Number(l.from), to: Number(l.to), parts: l.parts, students: l.studentIds, sheets: l.sheets });
     }
 
     let sn = null;
@@ -7904,7 +8165,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       const fits = x => !o.from || (o.from >= x.first && o.to <= x.first + x.b.length - 2);
       const r = list.find(x => x.id === o.recId) || list.find(x => !x.hidden && fits(x)) || list.find(fits) || list[0], last = r.first + r.b.length - 2;
       sn = { lessonId: o.lessonId || '', textId, recId: r.id, from: o.from && fits(r) ? o.from : r.first, to: o.from && fits(r) ? o.to : Math.min(last, r.first + 2),
-        starts: new Set(o.parts || []), stu: new Set((o.students || []).filter(id => activeStudents().some(x => x.id === id))), note: '', notify: true, later: false, day: '', time: '', half: false, src: null, cancel: null, on: '', err: '', busy: false };
+        starts: new Set(o.parts || []), stu: new Set((o.students || []).filter(id => activeStudents().some(x => x.id === id))), sheets: (o.sheets || (state.lessons.find(x => x.id === o.like) || {}).sheets || []).slice(), note: '', notify: true, later: false, day: '', time: '', half: false, src: null, cancel: null, on: '', err: '', busy: false };
       openModal(`
         <div class="modal-head">
           <h3 class="sec-title" style="margin:0;">${o.lessonId ? '✏️ تعديل درس مرسل' : '📤 إرسال أبيات للطلاب'}</h3>
@@ -8053,6 +8314,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         <div class="send-verses">${rows.join('')}</div>
         ${parts.length > 1 ? `<div class="seg-line">${parts.map(([a, b], i) => hear('p' + i, a, b, `المقطع ${i + 1}: ${a === b ? a : a + '–' + b}`)).join('')}</div>` : ''}
 
+        ${sheetSpot('send')}
         <h4 class="mini-title">${sn.to > sn.from ? '٣' : '٢'}. لمن ترسله؟</h4>
         <div class="chip-row">
           <button type="button" class="btn-${all.length && sn.stu.size === all.length ? 'primary' : 'soft'} btn-sm" onclick="sn.stu=new Set(sn.stu.size===activeStudents().length?[]:activeStudents().map(x=>x.id));renderSend()">👥 الكل</button>
@@ -8080,10 +8342,12 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (!cloudReady) return showToast('لا يوجد اتصال بالبيانات الآن؛ تأكد من الإنترنت ثم أعد الإرسال.');
       const at = v.later ? whenOf(v.day, v.time) : 0;
       if (v.later && !(at > serverNow())) return showToast('اختر يوماً ووقتاً لم يأتِ بعد.');
+      if (sheetJob && sheetJob.key === 'send') return showToast('انتظر حتى يكتمل رفع النص، أو ألغه.');
+      const sheets = sheetsOf('send');
       sendHush();
       v.busy = true;
       renderSend();
-      const data = { textId: v.textId, from: v.from, to: v.to, recId: v.recId, parts: partsOf(v.from, v.to, Array.from(v.starts)).slice(1).map(p => p[0]), studentIds: Array.from(v.stu), audioId: '', audioName: '' };
+      const data = { sheets, textId: v.textId, from: v.from, to: v.to, recId: v.recId, parts: partsOf(v.from, v.to, Array.from(v.starts)).slice(1).map(p => p[0]), studentIds: Array.from(v.stu), audioId: '', audioName: '' };
       let l = v.lessonId && state.lessons.find(x => x.id === v.lessonId);
       if (l) Object.assign(l, data);
       else state.lessons.push(l = { id: newMediaId('le'), ...data, createdAt: Date.now(), ...(at ? { at } : {}) });
@@ -8109,7 +8373,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
           <p style="font-size:17px; margin:0 0 4px;">${esc(portionLabel(l.textId, l.from, l.to))}</p>
           <p style="margin:0 0 14px; color:var(--text-muted);">إلى: ${names.map(esc).join('، ')}</p>
           ${told ? '' : '<div class="note-warn">وصل الدرس إلى صفحة دروسهم، لكن لم يُرسل التنبيه. نبّههم من صفحة «تنبيه الطلاب».</div>'}
-          <button type="button" class="btn-gold" style="width:100%; margin-bottom:8px;" onclick="openSend({ textId: '${esc(l.textId)}', recId: '${esc(l.recId)}', from: ${l.from}, to: ${l.to} })">📤 إرسال لطالب آخر</button>
+          <button type="button" class="btn-gold" style="width:100%; margin-bottom:8px;" onclick="openSend({ textId: '${esc(l.textId)}', recId: '${esc(l.recId)}', from: ${l.from}, to: ${l.to}, like: '${esc(l.id)}' })">📤 إرسال لطالب آخر</button>
           <button type="button" class="btn-primary" style="width:100%;" onclick="closeModal()">تم</button>
         </div>`);
     }
@@ -8180,6 +8444,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
             <input id="sgFirst" type="number" inputmode="numeric" min="1" value="1" />
           </div>
           <button type="button" id="sgRecBtn" class="btn-gold big-btn" onclick="segFromMic()">🎙️ سجّل بصوتك الآن</button>
+          <span id="sgHold"></span>
           <div id="sgRecNote" role="status" style="text-align:center; font-weight:700; font-size:14.5px; color:var(--text-muted);">اقرأ الأبيات متتابعة، وقف وقفة قصيرة بعد كل بيت ليسهل تقسيمها.</div>
           <label class="btn btn-soft" style="cursor:pointer; text-align:center;">
             📁 أو ارفع ملفاً صوتياً
@@ -8225,7 +8490,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (!btn || sgRec) return stream.getTracks().forEach(t => t.stop());
       const mime = pickRecorderMime(), chunks = [], recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
       const rec = sgRec = { recorder, cancelled: false }, t0 = Date.now();
-      rec.tick = setInterval(() => { note.textContent = `🔴 يسجّل الآن.. ${fmtT((Date.now() - t0) / 1000, 0)}`; }, 300);
+      rec.tick = setInterval(() => { note.textContent = `${rec.heldAt ? '⏸️ متوقف' : '🔴 يسجّل الآن'}.. ${fmtT(((rec.heldAt || Date.now()) - t0 - (rec.rest || 0)) / 1000, 0)}`; }, 300);
       recorder.ondataavailable = x => { if (x.data.size) chunks.push(x.data); };
       recorder.onstop = () => {
         clearInterval(rec.tick);
@@ -8239,6 +8504,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       recorder.start();
       btn.className = 'btn-danger big-btn';
       btn.textContent = '⏹ أنهيت، قسّمه إلى أبيات';
+      HOLDS.sg.draw();
     }
 
     function segFromFile(e) {
@@ -8876,7 +9142,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         <div class="seg-more">
           <strong style="width:100%;">${a.mode === 'on' ? `صوت جديد بدل البيت ${n}` : `بيت جديد رقمه ${ed.first + a.i}`}</strong>
           ${ed.busy ? '<span>⏳ جارٍ إدخال الصوت...</span>' : `
-            <button type="button" class="btn-${ed.rec ? 'danger' : 'gold'} btn-sm" onclick="segRecord()">${ed.rec ? '⏹ أوقف التسجيل وأدخله' : '🎙️ سجّل الآن'}</button>
+            <button type="button" class="btn-${ed.rec ? 'danger' : 'gold'} btn-sm" onclick="segRecord()">${ed.rec ? '⏹ أنهِ التسجيل وأدخله' : '🎙️ سجّل الآن'}</button>
+            ${holdBtn('ed')}
             ${ed.rec ? '' : `<label class="btn btn-outline btn-sm" style="cursor:pointer;">📁 ارفع ملفاً<input type="file" accept="audio/*,video/mp4,.mp3,.m4a,.wav,.aac,.ogg" style="display:none;" onchange="segAddFile(event)" /></label>`}
             <button type="button" class="btn-soft btn-sm" onclick="segAddCancel()">إلغاء</button>`}
         </div>`;
@@ -9349,7 +9616,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
           ${shown.slice(0, lesShown).map(l => `
             <div class="slim-row">
               <div class="sr-main"><strong>${esc(portionLabel(l.textId, l.from, l.to))}</strong>
-                <div class="sr-sub">${(l.studentIds || []).map(nameOf).filter(Boolean).map(esc).join('، ') || 'بلا طلاب'}</div></div>
+                <div class="sr-sub">${l.sheets && l.sheets.length ? '📄 معه نص · ' : ''}${(l.studentIds || []).map(nameOf).filter(Boolean).map(esc).join('، ') || 'بلا طلاب'}</div></div>
               <div class="sr-act">
                 ${l.audioId || voicesFor(l.textId, l.from, l.to, l.recId).length ? lessonPlayerHtml(l, 'استماع') : ''}
                 <button class="btn-soft btn-sm" onclick="editLesson('${l.id}')" aria-label="تعديل الدرس">✏️</button>
@@ -10099,7 +10366,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
             <input type="checkbox" style="width:22px; height:22px;" ${msgDraft.recite ? 'checked' : ''} onchange="msgDraft.recite=this.checked" /> أظهر للطالب زر «سمّع الآن»
           </label>
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:14px;">
-            <button type="button" class="btn-${msgRec ? 'danger' : 'outline'}" onclick="toggleMsgRec()">${msgRec ? '⏹ أوقف التسجيل' : msgDraft.audio ? '🎙️ أعد التسجيل' : '🎙️ أضف رسالة صوتية'}</button>
+            <button type="button" class="btn-${msgRec ? 'danger' : 'outline'}" onclick="toggleMsgRec()">${msgRec ? '⏹ أنهِ التسجيل' : msgDraft.audio ? '🎙️ أعد التسجيل' : '🎙️ أضف رسالة صوتية'}</button>
+            ${holdBtn('msg')}
             ${msgRec || msgDraft.audio ? '' : `<label class="btn btn-soft">📎 مقطع من الجهاز<input type="file" accept="audio/*,video/mp4" style="display:none;" onchange="readFileAsAudio(this.files[0], 5, m => { msgDraft.audio = m.dataUrl; render(); })" /></label>`}
             ${msgDraft.audio ? `<audio controls src="${esc(msgDraft.audio)}" style="flex:1 1 200px;"></audio><button type="button" class="btn-danger btn-sm" onclick="msgDraft.audio='';render()" aria-label="حذف التسجيل">🗑️</button>` : ''}
           </div>
