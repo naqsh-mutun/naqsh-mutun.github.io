@@ -136,7 +136,7 @@ export class Room extends DurableObject {
       if (now - due < 2 * 36e5 && r && r.on) {
         const day = t => Math.floor((t + r.off * 6e4) / 864e5), to = [];
         for (const id of r.to) { const said = await this.db.get('said:' + id); if (!said || day(said) !== day(now)) to.push(id); }
-        if (to.length) await this.push({ to, title: 'تنبيه من المعيّد', body: r.text, go: 'recite', ttl: 4 * 3600 }, 'daily');
+        if (to.length) await this.push({ to, title: 'تنبيه من المعيد', body: r.text, go: 'recite', ttl: 4 * 3600 }, 'daily');
       }
     }
     for (const [k, t] of await this.db.list({ prefix: 'sent:' })) if (now - t > 30 * 864e5) await this.db.delete(k);

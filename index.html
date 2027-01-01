@@ -1143,7 +1143,12 @@
        The app below needs ES2018 (iOS 11.3, Chrome 64) - do not use newer syntax such as ?. or ?? in it. */
     (function () {
       var boot = window.__boot = { ok: false, err: '' };
-      window.onerror = function (msg, src, line) { boot.err = String(msg).slice(0, 120) + ' @' + (line || 0); };
+      window.onerror = function (msg, src, line) {
+        // "Script error." without a place is from outside the app (the browser's own or an added script): the app's scripts are all
+        // its own and always name their line. It is kept only for the screen of a device that could not open the app
+        if (/^Script error/.test(msg) && !line && boot.ok) return;
+        boot.err = String(msg).slice(0, 120) + ' @' + (line || 0);
+      };
       setTimeout(function () {
         var root = document.getElementById('appRoot');
         if (boot.ok || (root && root.children.length)) return;
@@ -10286,7 +10291,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       visit.o = 1;
       visit.e = now;
       visitAt = now;
-      if (window.__boot.err) visit.x = window.__boot.err;
+      if (window.__boot.err && !/^Script error/.test(window.__boot.err)) visit.x = window.__boot.err;
       if (back || !visitSent || now - visitSent >= VISIT_BEAT || visitSent > now) sendVisit();
     }
 
@@ -10339,7 +10344,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       Object.entries(dayVisits[day] || {}).forEach(([stu, list]) => Object.values(list || {}).forEach(v => {
         if (!v || !v.s) return;
         const fix = Math.abs((v.n || 0) - (v.l || 0)) > 60000 ? v.n - v.l : 0;
-        out.push({ stu, s: v.s + fix, e: v.e + fix, a: Number(v.a) || 0, p: v.p || {}, d: v.d || '', x: v.x || '', on: !!v.o && serverNow() - v.n < 75000 });
+        out.push({ stu, s: v.s + fix, e: v.e + fix, a: Number(v.a) || 0, p: v.p || {}, d: v.d || '', x: /^Script error/.test(v.x || '') ? '' : v.x || '', on: !!v.o && serverNow() - v.n < 75000 });
       }));
       return out.sort((a, b) => a.s - b.s);
     }
