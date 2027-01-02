@@ -44,6 +44,9 @@
   #arena .ar-x { background: rgba(255,255,255,.12); color: #fff; border: 0; border-radius: 12px; padding: 9px 14px; font-size: 15px; }
   #arena .ar-box { background: rgba(255,255,255,.07); border: 1px solid rgba(243,213,138,.35); border-radius: 18px; padding: 14px; margin-bottom: 14px; }
   #arena h4 { margin: 0 0 9px; font-size: 16px; color: #f3d58a; }
+  #arena .ar-nums { display: flex; flex-wrap: wrap; max-height: 230px; overflow: auto; margin: 0 -3px; }
+  #arena .ar-nums button { width: 46px; min-height: 42px; margin: 3px; padding: 0; border-radius: 11px; border: 1.5px solid rgba(255,255,255,.28); background: rgba(255,255,255,.08); color: #fff; font-weight: 800; font-size: 16px; }
+  #arena .ar-nums button.on { background: #f3d98a; border-color: #f3d98a; color: #3b2c07; }
   #arena .ar-chips > button { margin: 0 0 8px 8px; }
   #arena .ar-chip { background: rgba(255,255,255,.1); color: #fff; border: 1.5px solid rgba(255,255,255,.22); border-radius: 12px; padding: 9px 13px; font-size: 15.5px; font-weight: 700; }
   #arena .ar-chip.on { background: #e2b53c; color: #2b1f05; border-color: #e2b53c; }
@@ -192,7 +195,7 @@
 
   const shortName = t => (getTextById(t) || {}).shortTitle || (getTextById(t) || {}).title || '';
 
-  function spoken(kind, v, pool) {
+  function spoken(kind, v, pool, wide) { // wide: the whole poem, for wrong choices when few verses are in the race
     const base = { k: kind, snd: soundOf(v.t, v.n), full: `${shortName(v.t)} — البيت ${v.n}`, tag: `${shortName(v.t)} ${v.n}` };
     if (kind === 'num') {
       const max = Number(getTextById(v.t).verses), near = [];
@@ -205,7 +208,9 @@
       return o.length < 3 ? null : { ...base, q: '', o, a: o.indexOf(shortName(v.t)) };
     }
     if (!pool.some(x => x.t === v.t && x.n === v.n + 1)) return null;
-    const wrong = shuffle(pool.filter(x => x.t === v.t && x.n !== v.n && x.n !== v.n + 1).sort((a, b) => Math.abs(a.n - v.n) - Math.abs(b.n - v.n)).slice(0, 6)).slice(0, 2);
+    const near = list => shuffle(list.filter(x => x.t === v.t && x.n !== v.n && x.n !== v.n + 1).sort((a, b) => Math.abs(a.n - v.n) - Math.abs(b.n - v.n)).slice(0, 6));
+    let wrong = near(pool).slice(0, 2);
+    if (wrong.length < 2) wrong = wrong.concat(near(wide.filter(x => !wrong.some(y => y.n === x.n)))).slice(0, 2);
     if (wrong.length < 2) return null;
     const o = shuffle(wrong.map(x => x.n).concat(v.n + 1));
     return { ...base, q: '', o: o.map((n, i) => ['الأول', 'الثاني', 'الثالث'][i]), os: o.map(n => soundOf(v.t, n)), a: o.indexOf(v.n + 1), full: `${shortName(v.t)} — بعد البيت ${v.n} يأتي البيت ${v.n + 1}` };
@@ -256,15 +261,21 @@
     return out;
   }
 
+  // The verses of the race: what all have memorized, or a poem from one verse to another
+  function raceVerses(o) {
+    const wide = versesFor(Array.from(o.stu), o.text);
+    return { wide, pool: o.text && o.from ? wide.filter(v => v.n >= o.from && v.n <= o.to) : wide };
+  }
+
   function ready(k, o) { // how many questions this game can offer now
     if (!KINDS[k].v) return written(k).length;
-    const pool = versesFor(Array.from(o.stu), o.text);
-    return pool.filter(v => spoken(k, v, pool)).length;
+    const { pool, wide } = raceVerses(o);
+    return pool.filter(v => spoken(k, v, pool, wide)).length;
   }
 
   function questions(o) {
-    const pool = versesFor(Array.from(o.stu), o.text), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
-    const heaps = kinds.map(k => shuffle(KINDS[k].v ? pool.map(v => spoken(k, v, pool)).filter(Boolean) : written(k))).filter(h => h.length), out = [];
+    const { pool, wide } = raceVerses(o), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
+    const heaps = kinds.map(k => shuffle(KINDS[k].v ? pool.map(v => spoken(k, v, pool, wide)).filter(Boolean) : written(k))).filter(h => h.length), out = [];
     for (let i = 0; out.length < o.count && heaps.some(h => h.length); i++) { const h = heaps[i % heaps.length]; if (h.length) out.push(h.pop()); }
     return out;
   }
@@ -316,7 +327,7 @@
   };
 
   /* ---------- The teacher prepares ---------- */
-  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', count: 10, sec: 45 });
+  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', from: 0, to: 0, half: false, count: 10, sec: 45 });
 
   window.arenaHost = async function () {
     paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳</p></div>');
@@ -334,12 +345,30 @@
   window.arenaSet = function (key, v) {
     if (key === 'all') { const all = activeStudents(), full = all.every(x => setup.stu.has(x.id)); setup.stu = new Set(full ? [] : all.map(x => x.id)); }
     else if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
+    else if (key === 'verse') { // the first touch is the beginning, the second is the end
+      if (setup.half) { setup.to = Math.max(setup.from, v); setup.from = Math.min(setup.from, v); setup.half = false; }
+      else { setup.from = setup.to = v; setup.half = true; }
+    }
+    else if (key === 'first') { const l = versesFor([], setup.text); setup.half = false; setup.from = v ? l[0].n : 0; setup.to = v ? l[Math.min(v, l.length) - 1].n : 0; }
     else setup[key] = v;
+    if (key === 'text') { setup.from = setup.to = 0; setup.half = false; }
     if (key === 'kind') setup.sec = v === 'after' || v === 'mix' ? 45 : KINDS[v].v ? 20 : v === 'order' ? 30 : 20;
     const top = box().scrollTop;
     drawSetup();
     box().scrollTop = top;
   };
+
+  function verseRange() { // from which verse to which, of the chosen poem
+    if (!setup.text) return '';
+    const l = versesFor([], setup.text).map(x => x.n), on = n => !setup.from || (n >= setup.from && n <= setup.to), n = l.filter(on).length;
+    const say = k => k === 1 ? 'بيت واحد' : k === 2 ? 'بيتان' : k < 11 ? k + ' أبيات' : k + ' بيتاً';
+    const quick = (v, label, yes) => `<button type="button" class="ar-chip ${yes ? 'on' : ''}" aria-pressed="${yes}" onclick="arenaSet('first', ${v})">${label}</button>`;
+    return `<h4 style="margin-top:8px;">كم بيتاً يتسابقون عليها؟</h4>
+      <div class="ar-chips">${quick(0, `كل المتن (${l.length})`, !setup.from)}${[5, 10, 15, 20].filter(k => k < l.length).map(k => quick(k, `أول ${k}`, !setup.half && setup.from === l[0] && setup.to === l[k - 1])).join('')}</div>
+      <p style="margin:0 0 8px; line-height:1.8;">${setup.half ? `البداية: البيت ${setup.from}. المس الآن آخر بيت.` : 'أو المس أول بيت، ثم آخر بيت:'}</p>
+      <div class="ar-nums">${l.map(k => `<button type="button" class="${on(k) ? 'on' : ''}" aria-pressed="${on(k)}" aria-label="البيت ${k}" onclick="arenaSet('verse', ${k})">${k}</button>`).join('')}</div>
+      <p id="arRange" style="margin:8px 0 0; font-weight:700;">${setup.from ? `من البيت ${setup.from} إلى ${setup.to} — ${say(n)}` : `المتن كله — ${say(n)}`}</p>`;
+  }
 
   function drawSetup() {
     const ids = Array.from(setup.stu), chip = (key, v, label) => `<button type="button" class="ar-chip ${setup[key] === v ? 'on' : ''}" aria-pressed="${setup[key] === v}" onclick="arenaSet('${key}', ${typeof v === 'number' ? v : `'${v}'`})">${label}</button>`;
@@ -357,8 +386,9 @@
       <div class="ar-box"><h4>🎲 منوّعة</h4><button type="button" class="ar-chip ar-kind ${setup.kind === 'mix' ? 'on' : ''}" aria-pressed="${setup.kind === 'mix'}" onclick="arenaSet('kind', 'mix')">من كل الألعاب الجاهزة<small>الصوتية، وما أضفت نصوصه من المكتوبة.</small></button></div>
       ${voice ? `<div class="ar-box"><h4>أبيات التحدي الصوتي</h4><div class="ar-chips">
         ${chip('text', '', `ما حفظوه جميعاً (${versesFor(ids, '').length})`)}${texts.map(t => chip('text', t.id, esc(t.shortTitle || t.title))).join('')}</div>
+        ${verseRange()}
         ${texts.length ? '' : '<p style="margin:4px 0 0; line-height:1.8;">لا يوجد صوت مقسّم بعد. قسّم صوتاً من «الدروس الصوتية».</p>'}</div>` : ''}
-      ${ids.length && have < 3 ? '<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">لا تكفي الأبيات لهذه اللعبة. قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.</p>' : ''}
+      ${ids.length && have < 3 ? `<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">لا تكفي الأبيات لهذه اللعبة. ${setup.text && setup.from && voice ? 'زد عدد الأبيات، أو اختر لعبة أخرى.' : 'قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.'}</p>` : ''}
       <div class="ar-box"><h4>عدد الأسئلة</h4><div class="ar-chips">${[5, 10, 15].map(x => chip('count', x, x)).join('')}</div>
         <h4 style="margin-top:8px;">مهلة السؤال</h4><div class="ar-chips">${[10, 20, 30, 45, 60].map(x => chip('sec', x, x + ' ث')).join('')}</div></div>
       <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">${ids.length ? '📨 ادعُهم إلى اللعبة' : 'اختر من يشارك'}</button>
