@@ -197,11 +197,10 @@
 
   const shortName = t => (getTextById(t) || {}).shortTitle || (getTextById(t) || {}).title || '';
 
-  function spoken(kind, v, pool, wide) { // wide: the whole poem, for wrong choices when few verses are in the race
+  function spoken(kind, v, pool) { // every choice is from the verses he chose for the race, never from outside them
     const base = { k: kind, snd: soundOf(v.t, v.n), full: `${shortName(v.t)} — البيت ${v.n}`, tag: `${shortName(v.t)} ${v.n}` };
     if (kind === 'num') {
-      const max = Number(getTextById(v.t).verses), near = [];
-      for (let d = 1; near.length < 6 && d < max; d++) [v.n - d, v.n + d].forEach(n => { if (n >= 1 && n <= max) near.push(n); });
+      const near = pool.filter(x => x.t === v.t && x.n !== v.n).map(x => x.n).sort((a, b) => Math.abs(a - v.n) - Math.abs(b - v.n));
       const o = shuffle(near.slice(0, 5)).slice(0, 3).concat(v.n).sort((a, b) => a - b);
       return o.length < 3 ? null : { ...base, q: shortName(v.t), o: o.map(n => 'البيت ' + n), a: o.indexOf(v.n) };
     }
@@ -211,8 +210,7 @@
     }
     if (!pool.some(x => x.t === v.t && x.n === v.n + 1)) return null;
     const near = list => shuffle(list.filter(x => x.t === v.t && x.n !== v.n && x.n !== v.n + 1).sort((a, b) => Math.abs(a.n - v.n) - Math.abs(b.n - v.n)).slice(0, 6));
-    let wrong = near(pool).slice(0, 2);
-    if (wrong.length < 2) wrong = wrong.concat(near(wide.filter(x => !wrong.some(y => y.n === x.n)))).slice(0, 2);
+    const wrong = near(pool).slice(0, 2);
     if (wrong.length < 2) return null;
     const o = shuffle(wrong.map(x => x.n).concat(v.n + 1));
     return { ...base, q: '', o: o.map((n, i) => ['الأول', 'الثاني', 'الثالث'][i]), os: o.map(n => soundOf(v.t, n)), a: o.indexOf(v.n + 1), full: `${shortName(v.t)} — بعد البيت ${v.n} يأتي البيت ${v.n + 1}` };
@@ -262,7 +260,7 @@
         return out.push({ ...base, o, a: x.a });
       }
       const seen = [bare(x.a)], list = [x.a];
-      (x.x || []).concat(x.x && x.x.length ? [] : shuffle(good.filter(y => y !== x && y.a !== x.q)).sort((y, z) => (z.p === x.p) - (y.p === x.p)).map(y => y.a)).forEach(y => { if (list.length < 4 && !seen.includes(bare(y))) { seen.push(bare(y)); list.push(y); } });
+      (x.x || []).concat(x.x && x.x.length ? [] : shuffle(good.filter(y => y !== x && bare(y.a) !== bare(x.q) && bare(y.q) !== bare(x.q))).sort((y, z) => (z.p === x.p) - (y.p === x.p)).map(y => y.a)).forEach(y => { if (list.length < 4 && !seen.includes(bare(y))) { seen.push(bare(y)); list.push(y); } });
       if (list.length < 2) return;
       const o = shuffle(list);
       out.push({ ...base, o, a: o.indexOf(x.a) });
@@ -281,18 +279,18 @@
   // The verses of the race: what all have memorized, or a poem from one verse to another
   function raceVerses(o) {
     const wide = versesFor(Array.from(o.stu), o.text);
-    return { wide, pool: o.text && o.from ? wide.filter(v => v.n >= o.from && v.n <= o.to) : wide };
+    return o.text && o.from ? wide.filter(v => v.n >= o.from && v.n <= o.to) : wide;
   }
 
   function ready(k, o) { // how many questions this game can offer now
     if (!KINDS[k].v) return written(k).length;
-    const { pool, wide } = raceVerses(o);
-    return pool.filter(v => spoken(k, v, pool, wide)).length;
+    const pool = raceVerses(o);
+    return pool.filter(v => spoken(k, v, pool)).length;
   }
 
   function questions(o) {
-    const { pool, wide } = raceVerses(o), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
-    const heaps = kinds.map(k => KINDS[k].v ? shuffle(pool.map(v => spoken(k, v, pool, wide)).filter(Boolean)) : evenly(written(k))).filter(h => h.length), out = [];
+    const pool = raceVerses(o), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
+    const heaps = kinds.map(k => KINDS[k].v ? shuffle(pool.map(v => spoken(k, v, pool)).filter(Boolean)) : evenly(written(k))).filter(h => h.length), out = [];
     for (let i = 0; out.length < o.count && heaps.some(h => h.length); i++) { const h = heaps[i % heaps.length]; if (h.length) out.push(h.pop()); }
     return out;
   }
@@ -453,7 +451,7 @@
 
   window.arenaPreview = function (k) {
     const raw = document.getElementById('arText').value, all = readLines(k, raw), n = written(k, [raw]).length;
-    document.getElementById('arPrev').innerHTML = !raw.trim() ? '' : `<h4>${n >= 3 ? `✓ جاهزة، عدد الأسئلة: ${n}` : `${n} من 3 أسئلة على الأقل`}</h4>` + all.map(x => x.bad
+    document.getElementById('arPrev').innerHTML = !raw.trim() ? '' : `<h4>${n >= 3 ? `✓ جاهزة، عدد الأسئلة: ${n}` : `${n} من 3 أسئلة على الأقل`}${all.some(x => x.bad) ? `<br>⚠️ أسطر فيها خطأ: ${all.filter(x => x.bad).length}، لن تدخل اللعبة حتى تصلحها.` : ''}</h4>` + all.map(x => x.bad
       ? `<div class="ar-prev bad">⚠️ ${esc(x.bad)}<br><small>${x.why}</small></div>`
       : `<div class="ar-prev book-font">${k === 'order' ? '' : esc(x.q) + '<br>'}<span style="color:#8ff0b5;">✓ ${esc(x.a)}</span>${x.x && x.x.length ? `<br><small>✗ ${x.x.map(esc).join('، ')}</small>` : ''}</div>`).join('');
   };
