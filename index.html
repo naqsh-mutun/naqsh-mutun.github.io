@@ -2125,6 +2125,7 @@
       Object.values(state.sheets || {}).forEach(list => list.forEach(x => ids.add(x.id)));
       Object.values(state.recitations || {}).forEach(list => (Array.isArray(list) ? list : []).forEach(r => { if (r && r.audioId) ids.add(r.audioId); }));
       msgs.forEach(m => { if (m.audioId) ids.add(m.audioId); });
+      Object.values(state.vres || {}).forEach(r => answerAudios(r).forEach(id => ids.add(id)));
       return Array.from(ids);
     }
 
@@ -2383,8 +2384,9 @@
       });
 
       const verseRiyals = totalVerses * riyalRate;
+      const lessonStars = Object.values(stu.lessonStars || {}).reduce((n, x) => n + (Number(x) || 0), 0); // from the teacher, for lessons and exams: money, but not memorization
       const guardianEarned = Number(stu.guardianRiyals || 0);
-      const baseEarned = verseRiyals + completionBonusRiyals + guardianEarned;
+      const baseEarned = verseRiyals + completionBonusRiyals + guardianEarned + lessonStars * riyalRate;
       const totalEarned = Math.max(0, baseEarned + Number(stu.adjustRiyals || 0));
       const paid = Number(stu.paidRiyals || 0);
       const pendingRiyals = Math.max(0, totalEarned - paid);
@@ -2424,6 +2426,7 @@
         verseRiyals,
         completionBonusRiyals,
         guardianEarned,
+        lessonStars,
         baseEarned,
         totalEarned,
         paid,
@@ -3135,7 +3138,7 @@
       if (session.role === 'teacher') {
         return editedTiles('teacher', [
           { id: 'map', label: 'نجوم الطلاب', icon: '⭐', color: '#c9a227' },
-          { id: 'lessons', label: 'الدروس الصوتية', icon: '🎧', color: '#1b5e43' },
+          { id: 'lessons', label: 'الدروس', icon: '🎧', color: '#1b5e43' },
           { id: 'recite', label: 'التسميعات', icon: '🎙️', color: '#2f7d9a', badge: pendingSubs || '' },
           { id: 'msgs', label: 'تنبيه الطلاب', icon: '📣', color: '#c0605a' },
           { id: 'activity', label: 'حضور الطلاب', icon: '🕒', color: '#3b6ea5', badge: onlineNow().length || '' },
@@ -3148,12 +3151,12 @@
           { id: 'settings', label: 'الإعدادات', icon: '⚙️', color: '#7a6a55' }
         ]);
       }
-      return withGame(editedTiles('student', [
+      return withExam(withGame(editedTiles('student', [
         { id: 'lessons', label: 'درسي', icon: '🎧', color: '#1b5e43' },
         { id: 'recite', label: 'تسميعي', icon: '🎙️', color: '#2f7d9a', badge: newGrades(session.studentId) || '' },
         { id: 'map', label: 'نجومي', icon: '⭐', color: '#c9a227' },
         { id: 'ladder', label: 'لقبي', icon: '🏆', color: '#b5753a' }
-      ]));
+      ])));
     }
 
     // The teacher's own names, pictures, colours and order for the home tiles
@@ -3173,6 +3176,40 @@
     function withGame(items) {
       return invited() && !textEdit ? items.map(t => t.id === 'lessons' ? { ...t, label: 'لعبة', icon: '🏁', color: '#a8553f', badge: '!', hidden: false, action: "openArena('arenaEnter')" } : t) : items;
     }
+
+    /* ---------- Video lessons and their exams (lessons.js). The students see nothing of them until the teacher shows them ---------- */
+    const vres = (v, stuId) => (state.vres || {})[v.id + '|' + stuId] || {};
+    const videosOf = stu => !state.videoOn || !stu ? [] : (state.videos || []).filter(v => (v.to || []).includes(stu.id) && !(Number(v.at) > serverNow())).sort((a, b) => a.createdAt - b.createdAt);
+    const examOpen = (v, stuId) => { const r = vres(v, stuId); return !!(state.videoOn && (v.ex || []).length && r.open && !(r.ex && r.ex.g === r.open)); };
+    const examFor = stu => stu ? (state.videos || []).find(v => (v.to || []).includes(stu.id) && examOpen(v, stu.id)) : null;
+
+    // The exam takes the place of «درسي» as the contest does, and gives it back when he has finished
+    function withExam(items) {
+      const v = !textEdit && !invited() && session.role === 'student' && examFor(getActiveStudent());
+      return v ? items.map(t => t.id === 'lessons' ? { ...t, label: 'اختبار', icon: '📝', color: '#a8553f', badge: '!', hidden: false, action: `vlDo('run', '${v.id}', 'exam')` } : t) : items;
+    }
+
+    function vl(name, ...args) { // a part of the page which lessons.js draws
+      if (window.VL) return VL[name](...args);
+      loadScriptOnce('lessons.js').then(softRender, () => setTimeout(softRender, 5000));
+      return '<p style="text-align:center;">⏳</p>';
+    }
+
+    async function vlDo(name, ...args) {
+      try { await loadScriptOnce('lessons.js'); }
+      catch (e) { return showToast('تأكد من اتصال الإنترنت ثم أعد المحاولة.'); }
+      VL[name](...args);
+    }
+
+    function dropAnswers(stuId) { // of one student, or of all
+      const rest = {};
+      Object.keys(state.vres || {}).forEach(k => {
+        if (stuId && k.split('|')[1] !== stuId) { rest[k] = state.vres[k]; return; }
+        answerAudios(state.vres[k]).forEach(deleteMedia);
+      });
+      state.vres = rest;
+    }
+    const answerAudios = r => [r.q, r.ex].reduce((l, x) => l.concat(Object.values((x && x.vo) || {}).map(a => a.a)), []).filter(Boolean);
 
     async function pullGame() {
       if (!session || session.role !== 'student' || arenaOn || !getClassKey()) return;
@@ -3660,6 +3697,7 @@
       const st = getStudentStats(stu);
       const isTeacher = session.role === 'teacher';
       const activeForgotten = (stu.forgottenNotes || []).filter(n => !n.resolved);
+      if (isTeacher) return teacherMap(stu, st, activeForgotten);
 
       return `
         ${renderStudentSelector()}
@@ -3718,84 +3756,60 @@
         ${isTeacher ? '' : rankCounterHtml(stu)}
         ${isTeacher ? renderFridayCards(stu, st, isTeacher) : ''}
 
-        ${!isTeacher ? renderMyStage(stu, st) : st.trackTexts.map(text => {
-          const mem = (stu.memorized && stu.memorized[text.id]) || [];
-          const memSet = new Set(mem);
-          const allMem = mem.length >= text.verses;
-          const consDays = (stu.consolidation && stu.consolidation[text.id]) || [false,false,false,false,false,false,false];
-          const consDone = consDays.filter(Boolean).length;
-          const isCompleted = !!(stu.completedTexts && stu.completedTexts[text.id] && stu.completedTexts[text.id].doubled);
-          const pct = Math.round((mem.length / text.verses) * 100);
-
-          let boxesHtml = '';
-          for (let i = 1; i <= text.verses; i++) {
-            const done = memSet.has(i);
-            boxesHtml += `
-              <div class="verse-box ${done ? 'done' : ''} ${!isTeacher ? 'readonly' : ''}"
-                   ${isTeacher ? `onclick="toggleVerse('${stu.id}','${text.id}',${i})"` : ''}
-                   title="البيت ${i}">
-                <span>${i}</span>
-              </div>
-            `;
-          }
-
-          return `
-            <div class="gold-card">
-              <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
-                <div>
-                  <h3 class="book-font" style="margin:0; font-size:23px; color:var(--emerald);">
-                    ★ ${esc(text.title)} <span style="font-size:17px; color:#8c6b22;">(${text.verses} بيتاً)</span>
-                  </h3>
-                  <div style="font-size:13px; color:var(--text-muted); margin-top:2px;">
-                    ${esc(text.author)} • بحر ${esc(text.meter)} • المحفوظ: <strong>${mem.length}/${text.verses}</strong> (${pct}%)
-                  </div>
-                </div>
-                <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-                  ${isTeacher && !allMem ? `
-                    <button class="btn-primary btn-sm" onclick="addDailyPortion('${stu.id}','${text.id}')">
-                      + إضافة الورد اليومي (${stu.dailyTarget})
-                    </button>
-                  ` : ''}
-                  ${isCompleted ? `
-                    <span class="badge badge-gold">🏅 خُتمت (${Number(state.settings.completionMultiplier)}×)</span>
-                    <button class="btn-gold btn-sm" onclick="openCertificate('${stu.id}','${text.id}')">🖨️ شهادة التقدير</button>
-                  ` : ''}
-                </div>
-              </div>
-
-              <div class="verse-grid">${boxesHtml}</div>
-
-              <div class="teacher-only" style="margin-top:16px; padding-top:14px; border-top:1px dashed var(--gold-border);">
-                <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
-                  <div>
-                    <strong style="color:var(--emerald);">🛡️ أسبوع التثبيت (7 أيام بعد ختم المنظومة):</strong>
-                    <span style="font-size:13px; color:var(--text-muted);"> (${consDone}/7 أيام)</span>
-                    ${text.verses > 50 ? `<div style="font-size:12.5px; color:#8c5d08; margin-top:3px;">تنبيه الخطة (أكثر من 50 بيتاً): يُسرد النصف الأول (1-${Math.ceil(text.verses/2)}) في يوم، والنصف الثاني (${Math.ceil(text.verses/2)+1}-${text.verses}) في اليوم الذي يليه.</div>` : ''}
-                  </div>
-                  ${isTeacher ? `
-                    <button class="btn-${isCompleted ? 'soft' : 'gold'} btn-sm" onclick="toggleTextCompletion('${stu.id}','${text.id}')">
-                      ${isCompleted ? `إلغاء علامة الختم ${Number(state.settings.completionMultiplier)}×` : `اعتماد ختم المنظومة ${Number(state.settings.completionMultiplier)}× (+${text.verses * state.settings.riyalPerVerse * Math.max(0, state.settings.completionMultiplier - 1)} ${esc(state.settings.currencyName)})`}
-                    </button>
-                  ` : ''}
-                </div>
-                <div class="days-row">
-                  ${[0,1,2,3,4,5,6].map(idx => {
-                    const label = text.verses > 50
-                      ? `يوم ${idx+1} (${idx % 2 === 0 ? 'نصف 1' : 'نصف 2'})`
-                      : `اليوم ${idx+1}`;
-                    return `
-                      <div class="day-chip ${consDays[idx] ? 'checked' : ''}"
-                           ${isTeacher ? `onclick="toggleConsolidationDay('${stu.id}','${text.id}',${idx})"` : ''}>
-                        ${label} ${consDays[idx] ? '✓' : ''}
-                      </div>
-                    `;
-                  }).join('')}
-                </div>
-              </div>
-            </div>
-          `;
-        }).join('')}
+        ${renderMyStage(stu, st)}
       `;
+    }
+
+    function teacherMap(stu, st, forgotten) {
+      const cur = esc(state.settings.currencyName), stat = (k, v) => `<div class="stat-card" style="padding:9px 12px;"><span class="stat-label">${k}</span><span class="stat-val" style="font-size:20px;">${v}</span></div>`;
+      const head = `
+        ${renderStudentSelector()}
+        <div class="gold-card">
+          <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+            <h2 class="book-font" style="margin:0; font-size:26px; color:var(--emerald);">${esc(stu.name)}</h2>
+            <span class="badge ${stu.trackType === 'junior' ? 'badge-emerald' : 'badge-gold'}">${stu.trackType === 'junior' ? 'مسار الصغار' : 'مسار الكبار'}</span>
+            <span class="badge" style="background:${st.rank.color}; color:#fff;">${esc(st.rank.title)}</span>
+          </div>
+          <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px;">${stat('النجوم', `${st.stars} ★`)}${stat('المستحق الآن', `${st.pendingRiyals} ${cur}`)}${stat('إجمالي المكسب', `${st.totalEarned} ${cur}`)}${stat('دروع الحراسة', `${stu.guardianShields || 0} 🛡️`)}</div>
+          <button type="button" class="btn-outline" style="width:100%; margin-top:10px;" onclick="openBalanceModal('${stu.id}')">✏️ تعديل النجوم والرصيد والدروع</button>
+        </div>
+        ${partTabs('mapPart', mapPart, [['verses', '⭐', 'الأبيات'], ['friday', '💵', 'الجمعة'], ['seal', '🏅', 'الختم والتثبيت']])}`;
+      if (mapPart === 'friday') return head + renderFridayCards(stu, st, true);
+      if (mapPart === 'seal') return `${head}
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>🏅 الختم وأسبوع التثبيت</h3>
+          ${st.trackTexts.map(t => sealRow(stu, t)).join('')}
+        </div>`;
+      const stage = mapStage(stu), now = stage.text && stage.text.id;
+      return `${head}
+        ${forgotten.length ? `
+          <div class="note-warn" style="margin:0;"><strong>📌 مواضع مراجعة قبل البيت الجديد:</strong>
+            ${forgotten.map(n => `<div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-top:8px;"><span>${esc((getTextById(n.textId) || {}).shortTitle || '')}: ${esc(n.note)}</span><button class="btn-soft btn-sm" onclick="resolveForgotten('${stu.id}','${n.id}')">ثبّته ✓</button></div>`).join('')}
+          </div>` : ''}
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>⭐ أبياته في كل متن</h3>
+          <p style="margin:0 0 10px; font-size:14px; color:var(--text-muted);">افتح المتن، ثم المس البيت لتعطي نجمته أو تنزعها.</p>
+          ${st.trackTexts.map(t => {
+            const mem = (stu.memorized && stu.memorized[t.id]) || [], all = mem.length >= t.verses, pct = Math.min(100, mem.length / (Number(t.verses) || 1) * 100), id = 'mt_' + stu.id + '_' + t.id;
+            if (t.id === now && folds[id] === undefined) folds[id] = true; // the poem he is in is open from the start
+            return foldRow(id, `${all ? '✅ ' : ''}${esc(t.title)}`, `<span style="display:block;">${mem.length} من ${t.verses}</span><span style="display:block; height:6px; border-radius:6px; background:#eee4cc; overflow:hidden; margin-top:5px;"><span style="display:block; height:100%; width:${pct}%; background:var(--emerald);"></span></span>`, () => `
+              ${all ? '' : `<button type="button" class="btn-primary btn-sm" style="margin-top:10px;" onclick="addDailyPortion('${stu.id}','${t.id}')">+ أضف ورده اليومي (${stu.dailyTarget})</button>`}
+              <div class="verse-grid">${Array.from({ length: Number(t.verses) || 0 }, (_, i) => i + 1).map(i => `<div class="verse-box ${mem.includes(i) ? 'done' : ''}" role="button" aria-pressed="${mem.includes(i)}" aria-label="البيت ${i}" onclick="toggleVerse('${stu.id}','${t.id}',${i})"><span>${i}</span></div>`).join('')}</div>`);
+          }).join('')}
+        </div>`;
+    }
+
+    function sealRow(stu, t) { // a poem's seal, and the seven days after it
+      const days = (stu.consolidation && stu.consolidation[t.id]) || [], done = [0, 1, 2, 3, 4, 5, 6].filter(i => days[i]).length, mem = ((stu.memorized || {})[t.id] || []).length;
+      const sealed = !!(stu.completedTexts && stu.completedTexts[t.id] && stu.completedTexts[t.id].doubled), mult = Number(state.settings.completionMultiplier), half = Math.ceil(t.verses / 2), long = t.verses > 50;
+      return foldRow('mt_s_' + stu.id + '_' + t.id, `${sealed ? '🏅 ' : ''}${esc(t.title)}`, `${sealed ? 'مختوم' : mem >= t.verses ? '<span style="color:#8c620b; font-weight:700;">أتم أبياته، وينتظر الختم</span>' : `حفظ ${mem} من ${t.verses}`} · التثبيت ${done} من 7`, () => `
+        <div style="display:flex; flex-wrap:wrap; gap:8px; margin:10px 0;">
+          <button type="button" class="btn-${sealed ? 'soft' : 'gold'} btn-sm" onclick="toggleTextCompletion('${stu.id}','${t.id}')">${sealed ? 'إلغاء علامة الختم' : `اعتماد الختم ${mult}× (+${t.verses * state.settings.riyalPerVerse * Math.max(0, mult - 1)} ${esc(state.settings.currencyName)})`}</button>
+          ${sealed ? `<button type="button" class="btn-gold btn-sm" onclick="openCertificate('${stu.id}','${t.id}')">🖨️ شهادة التقدير</button>` : ''}
+        </div>
+        <strong style="color:var(--emerald);">🛡️ أسبوع التثبيت</strong>
+        ${long ? `<div style="font-size:13.5px; color:var(--text-muted);">المتن طويل: نصفه الأول (1-${half}) في يوم، والثاني (${half + 1}-${t.verses}) في اليوم الذي يليه.</div>` : ''}
+        <div class="days-row">${[0, 1, 2, 3, 4, 5, 6].map(i => `<div class="day-chip ${days[i] ? 'checked' : ''}" role="button" aria-pressed="${!!days[i]}" onclick="toggleConsolidationDay('${stu.id}','${t.id}',${i})">${long ? `يوم ${i + 1} (نصف ${i % 2 + 1})` : `اليوم ${i + 1}`} ${days[i] ? '✓' : ''}</div>`).join('')}</div>`);
     }
 
     // Friday: payout, treasure box and guardian riyal, review notes (moved here from the old treasure page)
@@ -3851,6 +3865,7 @@
                 <span class="badge badge-gold">🛡️ الدروع: ${stu.guardianShields || 0}</span>
               </div>
             `}
+            ${st.lessonStars ? `<div style="margin-top:8px;"><span class="badge badge-gold">🎬 نجوم الدروس والاختبارات: ${st.lessonStars} ⭐</span></div>` : ''}
           </div>
         </div>
 
@@ -4006,7 +4021,7 @@
 
     /* ---------- Teacher control of a student's stars, money and shields ---------- */
     const BALANCE_FIELDS = ['memorized', 'consolidation', 'completedTexts', 'paidRiyals', 'guardianRiyals',
-      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals'];
+      'pendingGuardian', 'guardianShields', 'payoutHistory', 'adjustRiyals', 'lessonStars'];
     const balanceUndo = {}; // { studentId: [snapshots] } — until the page is closed
 
     function clampAdjust(stu) {
@@ -4129,7 +4144,7 @@
         'نعم، صفّر العدّاد', () => {
           balanceEdit(stuId, x => {
             x.memorized = {}; x.consolidation = {}; x.completedTexts = {}; x.payoutHistory = [];
-            x.paidRiyals = 0; x.guardianRiyals = 0; x.pendingGuardian = 0; x.guardianShields = 0; x.adjustRiyals = 0;
+            x.paidRiyals = 0; x.guardianRiyals = 0; x.pendingGuardian = 0; x.guardianShields = 0; x.adjustRiyals = 0; x.lessonStars = {};
           });
           showToast(`صُفّر عدّاد ${stu.name}`);
         });
@@ -4219,88 +4234,51 @@
     }
 
     function renderPlanView() {
-      const isTeacher = session.role === 'teacher';
-      const stu = session.role === 'student' ? getActiveStudent() : null;
-      const juniorTotal = trackTotalFor('junior');
-      const trackCard = key => {
-        const list = state.tracks[key] || [];
-        const mine = stu && (stu.trackType === 'junior' ? 'junior' : 'senior') === key;
-        return `
-          <div class="gold-card" style="${mine ? 'border:2.5px solid var(--emerald); background:#f3faf6;' : ''}">
-            <div style="background:var(--emerald); color:#fff; padding:10px 14px; border-radius:10px; font-weight:800; text-align:center; margin-bottom:12px;">
-              ${TRACK_NAMES[key]} ${mine ? '— مسارك الحالي ★' : ''}
-            </div>
-            ${isTeacher ? `
-              ${list.map((id, i) => `
-                <div class="track-item">
-                  <span class="rule-num" style="width:28px; height:28px; font-size:13px;">${i + 1}</span>
-                  <span class="ti-name">${esc(trackItemName(id))}</span>
-                  <button class="btn-soft" onclick="moveTrackItem('${key}', ${i}, -1)" ${i === 0 ? 'disabled' : ''} aria-label="تقديم">↑</button>
-                  <button class="btn-soft" onclick="moveTrackItem('${key}', ${i}, 1)" ${i === list.length - 1 ? 'disabled' : ''} aria-label="تأخير">↓</button>
-                  <button class="btn-danger" onclick="removeTrackItem('${key}', ${i})" aria-label="إزالة من المسار">✕</button>
-                </div>
-              `).join('') || '<p style="color:var(--text-muted);">لا توجد متون في هذا المسار.</p>'}
-              <div style="display:flex; gap:8px; margin-top:10px;">
-                <select id="addTrack_${key}" style="flex:1;" aria-label="إضافة منظومة إلى المسار">
-                  <option value="">+ أضف منظومة إلى المسار...</option>
-                  ${state.texts.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}
-                  ${key === 'senior' ? Object.keys(TRACK_TOKENS).map(k => `<option value="${k}">${TRACK_TOKENS[k]}</option>`).join('') : ''}
-                </select>
-                <button class="btn-primary btn-sm" onclick="addTrackItem('${key}')">إضافة</button>
-              </div>
-            ` : `
-              <p><strong>المتون:</strong> ${list.map(id => esc(trackItemName(id))).join(' ← ') || '—'}</p>
-            `}
-            ${key === 'junior' ? `<p style="margin:10px 0 0;"><strong>المجموع:</strong> ${juniorTotal} بيتاً.</p>` : `<p style="margin:10px 0 0;"><strong>المجموع:</strong> بحسب اختيار الطالب في السيرة والعقيدة.</p>`}
-            <p style="margin:8px 0 0;"><strong>المقدار:</strong> بحسب اجتهاد الطالب، من بيت واحد إلى خمسة أبيات في اليوم.</p>
-          </div>
-        `;
-      };
+      if (session.role !== 'teacher') return '';
+      const tabs = partTabs('planPart', planPart, [['texts', '📚', 'المتون', state.texts.length], ['junior', '🌱', 'مسار الصغار', (state.tracks.junior || []).length], ['senior', '🌳', 'مسار الكبار', (state.tracks.senior || []).length]]);
+      return tabs + (planPart === 'texts' ? textsCard() : trackCard(planPart));
+    }
 
+    function textsCard() {
+      const line = (k, v) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-bottom:1px solid var(--bg-soft);"><span style="color:var(--text-muted);">${k}</span><strong style="text-align:left;">${esc(v || '—')}</strong></div>`;
       return `
         <div class="gold-card">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:10px;">
-            <h2 class="sec-title" style="margin:0;"><span class="sec-accent"></span>ترتيب المتون ومسارا الحفظ</h2>
-            ${isTeacher ? `<button class="btn-primary btn-sm" onclick="openTextModal()">+ إضافة منظومة</button>` : ''}
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+            <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>📚 المتون</h3>
+            <button type="button" class="btn-primary btn-sm" onclick="openTextModal()">➕ متن جديد</button>
           </div>
-          <div class="table-wrap cards">
-            <table>
-              <thead>
-                <tr>
-                  <th>المنظومة</th>
-                  <th>الناظم</th>
-                  <th>البحر</th>
-                  <th>الأبيات</th>
-                  <th>لمن</th>
-                  ${isTeacher ? '<th>تعديل</th>' : ''}
-                </tr>
-              </thead>
-              <tbody>
-                ${state.texts.map(t => `
-                  <tr>
-                    <td class="wide"><strong>${esc(t.title)}</strong></td>
-                    <td data-l="الناظم">${esc(t.author)}</td>
-                    <td data-l="البحر">${esc(t.meter)}</td>
-                    <td data-l="الأبيات"><strong>${Number(t.verses) || 0}</strong></td>
-                    <td data-l="لمن">${esc(t.audience)}</td>
-                    ${isTeacher ? `
-                      <td class="wide" style="white-space:nowrap;">
-                        <button class="btn-soft btn-sm" onclick="openTextModal('${t.id}')" aria-label="تعديل">✏️ تعديل</button>
-                        <button class="btn-danger btn-sm" onclick="deleteText('${t.id}')" aria-label="حذف">🗑️</button>
-                      </td>
-                    ` : ''}
-                  </tr>
-                `).join('')}
-              </tbody>
-            </table>
-          </div>
-        </div>
+          ${state.texts.map(t => foldRow('pl_' + t.id, esc(t.title), `${versesCount(Number(t.verses) || 0)} · ${esc(t.author || 'لم يُذكر الناظم')}`, () => `
+            ${line('الناظم', t.author)}${line('البحر', t.meter)}${line('لمن', t.audience)}
+            <div style="display:flex; gap:8px; margin-top:12px;">
+              <button type="button" class="btn-primary btn-sm" style="flex:1;" onclick="openTextModal('${t.id}')">✏️ تعديل</button>
+              <button type="button" class="btn-danger btn-sm" onclick="deleteText('${t.id}')">🗑️ حذف</button>
+            </div>`)).join('')}
+        </div>`;
+    }
 
-        <div class="grid-2">
-          ${trackCard('junior')}
-          ${trackCard('senior')}
-        </div>
-      `;
+    function trackCard(key) {
+      const list = state.tracks[key] || [];
+      return `
+        <div class="gold-card">
+          <h3 class="sec-title"><span class="sec-accent"></span>${key === 'junior' ? '🌱' : '🌳'} ${TRACK_NAMES[key]}</h3>
+          <p style="margin:0 0 10px; font-size:14px; color:var(--text-muted);">${key === 'junior' ? `المجموع: ${versesCount(trackTotalFor('junior'))}.` : 'المجموع بحسب اختيار الطالب في السيرة والعقيدة.'} والمقدار من بيت إلى خمسة أبيات في اليوم.</p>
+          ${list.map((id, i) => `
+            <div class="track-item">
+              <span class="rule-num" style="width:28px; height:28px; font-size:13px;">${i + 1}</span>
+              <span class="ti-name">${esc(trackItemName(id))}</span>
+              <button class="btn-soft" onclick="moveTrackItem('${key}', ${i}, -1)" ${i === 0 ? 'disabled' : ''} aria-label="تقديم">↑</button>
+              <button class="btn-soft" onclick="moveTrackItem('${key}', ${i}, 1)" ${i === list.length - 1 ? 'disabled' : ''} aria-label="تأخير">↓</button>
+              <button class="btn-danger" onclick="removeTrackItem('${key}', ${i})" aria-label="إزالة من المسار">✕</button>
+            </div>`).join('') || '<p style="color:var(--text-muted);">لا توجد متون في هذا المسار.</p>'}
+          <div style="display:flex; gap:8px; margin-top:10px;">
+            <select id="addTrack_${key}" style="flex:1;" aria-label="إضافة متن إلى المسار">
+              <option value="">➕ أضف متناً إلى المسار...</option>
+              ${state.texts.map(t => `<option value="${t.id}">${esc(t.title)}</option>`).join('')}
+              ${key === 'senior' ? Object.keys(TRACK_TOKENS).map(k => `<option value="${k}">${TRACK_TOKENS[k]}</option>`).join('') : ''}
+            </select>
+            <button class="btn-primary btn-sm" onclick="addTrackItem('${key}')">إضافة</button>
+          </div>
+        </div>`;
     }
 
     function moveTrackItem(key, i, dir) {
@@ -6033,6 +6011,9 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     function studentBoxes(stu) {
+      const films = videosOf(stu), isDone = v => { const r = vres(v, stu.id); return r.w && (r.q || !(v.qs || []).length); }, newFilms = films.filter(v => !isDone(v)).length, film = films.length ? box => vl('student', stu, box) : () => '';
+      const exam = session.role === 'student' && examFor(stu);
+      if (exam) return `<div class="gold-card"><h3 class="sec-title"><span class="sec-accent"></span>📝 أذن لك المعيد بالاختبار</h3><p style="margin:0 0 12px;">أنهِ اختبارك أولاً، ثم يعود درسك هنا.</p><button type="button" class="btn-gold big-btn" style="width:100%;" onclick="vlDo('run', '${exam.id}', 'exam')">ادخل الاختبار</button></div>`;
       const p = currentPortion(stu), l = (p && p.lesson) || lessonForPortion(stu, p), pending = lessonsOf(stu).filter(x => lessonPending(stu, x)), rest = pending.filter(x => !l || x.id !== l.id);
       const review = reviewOf(stu), done = finishedOf(stu), current = l && lessonPending(stu, l) ? l : null;
       const sent = x => state.submissions.some(y => y.studentId === stu.id && y.status === 'pending' && y.textId === x.textId && versesIn(y).some(n => n >= Number(x.from) && n <= Number(x.to)));
@@ -6088,7 +6069,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
                 </div>`).join('')}
             </div>
           </div>` : ''}`;
-      return `<div class="lboxes">${box('new', '🆕', 'الدرس الجديد', pending.length || 0)}${box('review', '🔁', 'المراجعة', count(review.reduce((n, x) => n + x.count, 0)).replace(/^0 أبيات$/, '0'))}${box('done', '✅', 'المحفوظ', done.length === 1 ? 'متن واحد' : done.length === 2 ? 'متنان' : done.length < 11 && done.length ? done.length + ' متون' : done.length)}</div>${body}`;
+      return `<div class="lboxes">${box('new', '🆕', 'الدرس الجديد', pending.length + newFilms)}${box('review', '🔁', 'المراجعة', count(review.reduce((n, x) => n + x.count, 0)).replace(/^0 أبيات$/, films.length > newFilms ? '🎬 ' + (films.length - newFilms) : '0'))}${box('done', '✅', 'المحفوظ', done.length === 1 ? 'متن واحد' : done.length === 2 ? 'متنان' : done.length < 11 && done.length ? done.length + ' متون' : done.length)}</div>${lessonBox === 'review' && !review.length && films.length > newFilms ? '' : body}${lessonBox === 'done' ? '' : film(lessonBox)}`;
     }
 
     function reciteReview(textId, from, to) {
@@ -6119,83 +6100,54 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     function renderStudentsView() {
-      return `
+      const on = activeStudents(), off = state.students.filter(s => s.archived);
+      if (!off.length) stuPart = 'on';
+      const acts = `
+        <div class="les-acts">
+          <button type="button" class="btn-primary big-btn" onclick="openStudentModal()">➕ طالب جديد</button>
+          <button type="button" class="btn-gold big-btn" ${on.length ? '' : 'disabled'} onclick="openLoginCards()">🪪 بطاقات الدخول</button>
+        </div>`;
+      const tabs = off.length ? partTabs('stuPart', stuPart, [['on', '👥', 'الطلاب', on.length], ['off', '⏸️', 'الموقوفون', off.length]]) : '';
+      if (stuPart === 'off') return `${acts}${tabs}
         <div class="gold-card">
-          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px; margin-bottom:16px;">
-            <div>
-              <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>إدارة الطلاب وحسابات الدخول</h3>
-              <p style="margin:4px 0 0; font-size:13.5px; color:var(--text-muted);">يمكنك إضافة طلاب جدد، تعديل الأسماء أو المسارات أو كلمات السر، أو حذف أي طالب.</p>
-            </div>
-            <span style="display:flex; gap:8px; flex-wrap:wrap;">
-              ${activeStudents().length > 1 ? '<button class="btn-outline" onclick="openStudentOrder()">↕️ ترتيب الأسماء</button>' : ''}
-              ${activeStudents().length ? '<button class="btn-gold" onclick="openLoginCards()">🪪 بطاقات الدخول</button>' : ''}
-              <button class="btn-primary" onclick="openStudentModal()">+ إضافة طالب جديد</button>
-            </span>
+          <h3 class="sec-title"><span class="sec-accent"></span>⏸️ طلاب موقوفون</h3>
+          <p style="margin:0 0 10px; font-size:14px; color:var(--text-muted);">لا يظهرون في القوائم ولا يدخلون، وبياناتهم محفوظة.</p>
+          ${off.map(s => `
+            <div class="slim-row">
+              <div class="sr-main"><strong>${esc(s.name)}</strong><div class="sr-sub">رقم ${esc(s.code)}</div></div>
+              <div class="sr-act">
+                <button class="btn-primary btn-sm" onclick="setStudentArchived('${s.id}', false)">↩️ إعادة</button>
+                <button class="btn-danger btn-sm" onclick="deleteStudent('${s.id}')" aria-label="حذف نهائي">🗑️</button>
+              </div>
+            </div>`).join('')}
+        </div>`;
+      return `${acts}${tabs}
+        <div class="gold-card">
+          <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; margin-bottom:10px;">
+            <h3 class="sec-title" style="margin:0;"><span class="sec-accent"></span>👥 الطلاب</h3>
+            ${on.length > 1 ? '<button class="btn-soft btn-sm" onclick="openStudentOrder()">↕️ ترتيب الأسماء</button>' : ''}
           </div>
+          ${on.map(studentRow).join('') || '<p style="margin:0; color:var(--text-muted);">لا يوجد طلاب. أضف طالباً من الزر أعلاه.</p>'}
+        </div>`;
+    }
 
-          <div class="table-wrap cards">
-            <table>
-              <thead>
-                <tr>
-                  <th>الاسم</th>
-                  <th>رقم الحساب</th>
-                  <th>كلمة السر</th>
-                  <th>المسار والخطة</th>
-                  <th>الورد اليومي</th>
-                  <th>المحفوظ</th>
-                  <th>إجراءات</th>
-                </tr>
-              </thead>
-              <tbody>
-                ${activeStudents().map(s => {
-                  const st = getStudentStats(s);
-                  return `
-                    <tr>
-                      <td class="wide"><strong>${esc(s.name)}</strong><div style="font-weight:400;">${studentNow(s)}</div></td>
-                      <td data-l="الرقم"><span class="badge badge-emerald" style="direction:ltr;">${esc(s.code)}</span></td>
-                      <td data-l="السر"><code style="background:#f5efe0; padding:3px 8px; border-radius:6px; font-weight:700;">${esc(s.pin)}</code></td>
-                      <td data-l="المسار">
-                        ${s.trackType === 'junior' ? 'الصغار' : 'الكبار'} (${st.trackTotal} بيتاً)
-                      </td>
-                      <td data-l="الورد">${['', 'بيت واحد', 'بيتان'][s.dailyTarget] || s.dailyTarget + ' أبيات'}</td>
-                      <td data-l="المحفوظ">${st.totalVerses} ★</td>
-                      <td class="wide">
-                        <div style="display:flex; gap:6px; flex-wrap:wrap;">
-                          <button class="btn-soft btn-sm" onclick="copyStudentCreds('${s.id}')">📋 نسخ الدخول</button>
-                          ${s.archived ? '' : `<button class="btn-soft btn-sm" onclick="openLoginCards('${s.id}')">🪪 بطاقة</button>`}
-                          <button class="btn-outline btn-sm" onclick="openStudentModal('${s.id}')">تعديل</button>
-                          <button class="btn-outline btn-sm" onclick="openBalanceModal('${s.id}')">⭐ النجوم والرصيد</button>
-                          <button class="btn-soft btn-sm" onclick="messageTo('${s.id}')">🎙️ رسالة له</button>
-                          <button class="btn-soft btn-sm" onclick="setStudentArchived('${s.id}', true)">⏸️ إيقاف مؤقت</button>
-                          <button class="btn-danger btn-sm" onclick="deleteStudent('${s.id}')">حذف</button>
-                        </div>
-                      </td>
-                    </tr>
-                  `;
-                }).join('')}
-              </tbody>
-            </table>
-          </div>
+    function studentRow(s) {
+      const full = reviewOf(s).filter(x => x.full);
+      const st = getStudentStats(s), b = (c, js, t) => `<button type="button" class="${c}" onclick="${js}">${t}</button>`;
+      const line = (k, v) => `<div style="display:flex; justify-content:space-between; gap:10px; padding:6px 0; border-bottom:1px solid var(--bg-soft);"><span style="color:var(--text-muted);">${k}</span><strong style="text-align:left;">${v}</strong></div>`;
+      return foldRow('st_' + s.id, esc(s.name), `⭐ ${st.totalVerses} · ${s.trackType === 'junior' ? 'الصغار' : 'الكبار'} · رقم ${esc(s.code)}${full.length ? `<br><span style="color:#8c620b; font-weight:700;">🏅 أتمّ ${full.map(x => esc(x.text.shortTitle || x.text.title)).join('، ')}، وينتظر اختبارك</span>` : ''}`, () => `
+        ${studentNow(s)}
+        <h4 class="mini-title">🔑 حسابه</h4>
+        ${line('رقم الحساب', esc(s.code))}${line('كلمة السر', esc(s.pin))}${line('المسار', `${s.trackType === 'junior' ? 'الصغار' : 'الكبار'} (${st.trackTotal} بيتاً)`)}${line('الورد اليومي', ['', 'بيت واحد', 'بيتان'][s.dailyTarget] || s.dailyTarget + ' أبيات')}
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:12px;">
+          ${b('btn-primary btn-sm', `openStudentModal('${s.id}')`, '✏️ تعديل الحساب')}
+          ${b('btn-gold btn-sm', `openBalanceModal('${s.id}')`, '⭐ النجوم والرصيد')}
+          ${b('btn-soft btn-sm', `openLoginCards('${s.id}')`, '🪪 بطاقة الدخول')}
+          ${b('btn-soft btn-sm', `copyStudentCreds('${s.id}')`, '📋 نسخ الدخول')}
+          ${b('btn-soft btn-sm', `messageTo('${s.id}')`, '📣 رسالة له')}
+          ${b('btn-soft btn-sm', `setStudentArchived('${s.id}', true)`, '⏸️ إيقاف مؤقت')}
         </div>
-
-        ${state.students.some(s => s.archived) ? `
-          <div class="gold-card">
-            <h3 class="sec-title"><span class="sec-accent"></span>⏸️ طلاب موقوفون حالياً</h3>
-            <p style="margin:0 0 10px; font-size:13.5px; color:var(--text-muted);">لا يظهرون في القوائم ولا يدخلون، وتبقى بياناتهم محفوظة.</p>
-            <div style="display:flex; flex-direction:column; gap:8px;">
-              ${state.students.filter(s => s.archived).map(s => `
-                <div class="lesson-row">
-                  <div class="lr-main"><strong>${esc(s.name)}</strong> <span style="font-size:12.5px; color:var(--text-muted);">(رقم ${esc(s.code)})</span></div>
-                  <div class="lr-actions">
-                    <button class="btn-primary btn-sm" onclick="setStudentArchived('${s.id}', false)">↩️ إعادة</button>
-                    <button class="btn-danger btn-sm" onclick="deleteStudent('${s.id}')">🗑️ حذف نهائي</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        ` : ''}
-      `;
+        <button type="button" class="btn-danger btn-sm" style="width:100%; margin-top:8px;" onclick="deleteStudent('${s.id}')">🗑️ حذف الطالب</button>`);
     }
 
     function setStudentArchived(stuId, on) {
@@ -6295,6 +6247,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         state.students = state.students.filter(x => x.id !== stuId);
         state.submissions.forEach(x => { if (x.studentId === stuId) subAudios(x).forEach(deleteMedia); });
         state.submissions = state.submissions.filter(x => x.studentId !== stuId);
+        dropAnswers(stuId);
         if (selectedStudentId === stuId) selectedStudentId = state.students[0] ? state.students[0].id : null;
         saveState();
         render();
@@ -6515,7 +6468,10 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
         }
       } catch (e) {}
       setClassKey(newKey);
-      if (oldKey) pushCall({ do: 'wipe' }, oldKey);
+      if (oldKey) {
+        pushCall({ do: 'wipe' }, oldKey);
+        if ((state.videos || []).some(v => v.src === 'app')) pushRoom(newKey).then(to => vlDo('films', { do: 'move', to }, oldKey));
+      }
       syncSeen = nowTs;
       syncWrites = [];
       setSyncBase(state);
@@ -6734,8 +6690,9 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       if (!cloudReady || !cloudConnected) return showToast('تأكد من اتصال الإنترنت ثم أعد المحاولة.');
       state.students.forEach(x => Object.assign(x, {
         memorized: {}, consolidation: {}, completedTexts: {}, payoutHistory: [], forgottenNotes: [],
-        paidRiyals: 0, guardianRiyals: 0, pendingGuardian: 0, guardianShields: 0, adjustRiyals: 0
+        paidRiyals: 0, guardianRiyals: 0, pendingGuardian: 0, guardianShields: 0, adjustRiyals: 0, lessonStars: {}
       }));
+      dropAnswers();
       Object.keys(balanceUndo).forEach(k => delete balanceUndo[k]);
       state.submissions.forEach(x => subAudios(x).forEach(deleteMedia));
       state.submissions = [];
@@ -9631,11 +9588,16 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     /* ---------- The teacher's lessons page: what he does most at the top, then one list at a time ---------- */
-    let lesTab = 'stu', lesWho = '', lesShown = 12;
+    let lesKind = 'audio', lesTab = 'stu', lesWho = '', lesShown = 12;
+    // The teacher's long pages are cut into parts, and each part shows its rows closed
+    let mapPart = 'verses', planPart = 'texts', stuPart = 'on';
+    const partTab = (name, now, id, icon, label, n) => `<button type="button" class="lbox slim ${now === id ? 'on' : ''}" aria-pressed="${now === id}" onclick="${name}='${id}';render()"><span>${icon}</span><strong>${label}</strong>${n === undefined ? '' : `<small>${n}</small>`}</button>`;
+    const partTabs = (name, now, list) => `<div class="lboxes" style="grid-template-columns:repeat(${list.length}, minmax(0, 1fr));">${list.map(x => partTab(name, now, ...x)).join('')}</div>`;
+
     const folds = {}; // the opened rows, by their ids
 
     function fold(id) {
-      if (folds[id]) delete folds[id]; else folds[id] = true;
+      folds[id] = !folds[id];
       render();
     }
 
@@ -9692,6 +9654,12 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     }
 
     function teacherLessons(sent, nameOf) {
+      const kind = (id, icon, name) => `<button type="button" class="lbox slim ${lesKind === id ? 'on' : ''}" aria-pressed="${lesKind === id}" onclick="lesKind='${id}';if(window.VL)VL.home();render()"><span>${icon}</span><strong>${name}</strong></button>`;
+      const kinds = `<div class="lboxes" style="grid-template-columns:repeat(3, 1fr);">${kind('audio', '🎧', 'صوتية')}${kind('watch', '🎬', 'مشاهدة')}${kind('exam', '📝', 'الاختبارات')}</div>`;
+      return kinds + (lesKind === 'audio' ? audioLessons(sent, nameOf) : vl('teacher', lesKind));
+    }
+
+    function audioLessons(sent, nameOf) {
       const texts = segCardTexts(), any = texts.some(t => recitationsOf(t.id).length), all = activeStudents();
       const tab = (id, icon, name, n) => `<button type="button" class="lbox slim ${lesTab === id ? 'on' : ''}" aria-pressed="${lesTab === id}" onclick="lesTab='${id}';render()"><span>${icon}</span><strong>${name}</strong><small>${n}</small></button>`;
       return `
@@ -9768,7 +9736,8 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
     function setTab(id) {
       if (isRecording && id !== 'recite') toggleRecording(); // the recording is kept, not left running unseen
       const moved = activeTab !== id;
-      if (moved && id === 'lessons') { lessonBox = 'new'; lesTab = 'stu'; lesWho = ''; lesShown = 12; Object.keys(folds).forEach(k => { delete folds[k]; }); }
+      if (moved && id === 'lessons') { lessonBox = 'new'; lesTab = 'stu'; lesWho = ''; lesShown = 12; lesKind = 'audio'; if (window.VL) VL.home(); Object.keys(folds).forEach(k => { delete folds[k]; }); }
+      if (moved && ['map', 'plan', 'students'].includes(id)) { mapPart = 'verses'; planPart = 'texts'; stuPart = 'on'; Object.keys(folds).forEach(k => { if (/^(mt|pl|st)_/.test(k)) delete folds[k]; }); }
       if (moved && id === 'msgs' && PUSH_URL) pushAsk();
       if (moved && id === 'recite') { subBox = 'wait'; subWho = ''; editSub = ''; subsShown = 15; }
       visitTick();

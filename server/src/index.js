@@ -9,22 +9,33 @@ const b64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+
 const un64 = s => Uint8Array.from(atob(String(s).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const join = (...parts) => { const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let i = 0; for (const p of parts) { out.set(p, i); i += p.length; } return out; };
 const text = (x, n) => String(x === undefined || x === null ? '' : x).slice(0, n);
+const PART = 1048576, FILE_MAX = 400 * PART, ALL_MAX = 4500 * PART; // a video is kept in parts of 1 MB; the free plan holds 5 GB
+const HEX = /^[0-9a-f]{64}$/;
 const word = x => /^[\w.:-]{1,80}$/.test(x);
 
 export default {
   async fetch(req, env) {
     const origin = req.headers.get('Origin') || '', ok = origin === (env.ORIGIN || HOME);
-    const head = { 'Access-Control-Allow-Origin': ok ? origin : HOME, 'Access-Control-Allow-Methods': 'POST, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
+    const head = { 'Access-Control-Allow-Origin': ok ? origin : HOME, 'Access-Control-Allow-Methods': 'GET, POST, PUT, OPTIONS', 'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', Vary: 'Origin' };
     const path = new URL(req.url).pathname;
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: head });
     if (path === '/') return new Response('خادم نَقْش يعمل ✓', { headers: { 'Content-Type': 'text/plain; charset=utf-8', ...head } });
-    const m = /^\/([0-9a-f]{64})$/.exec(path);
+    // The video lessons. Each has an address of its own that cannot be guessed, and only the class that came first can add
+    const v = /^\/v\/([0-9a-f]{64})(?:\/(\d{1,3}))?$/.exec(path), room = name => env.ROOM.get(env.ROOM.idFromName(name));
+    if (v && !v[2] && req.method === 'GET') return room('video:' + v[1]).fetch(req);
+    if (v && v[2] && req.method === 'PUT' && ok) {
+      if (Number(req.headers.get('Content-Length')) > PART) return new Response('large', { status: 413, headers: head });
+      const part = await req.arrayBuffer();
+      return Response.json(await room('video:' + v[1]).filmPart(Number(v[2]), part), { headers: head });
+    }
+    const m = /^\/(v|[0-9a-f]{64})$/.exec(path);
     if (!m || req.method !== 'POST' || !ok) return new Response('no', { status: 403, headers: head });
     const raw = await req.text();
     if (raw.length > 20000) return new Response('large', { status: 413, headers: head });
     let body;
     try { body = JSON.parse(raw); } catch (e) { return new Response('bad', { status: 400, headers: head }); }
     try {
+      if (m[1] === 'v') return Response.json(await room('videos').films(body || {}), { headers: head });
       return Response.json(await env.ROOM.get(env.ROOM.idFromName(m[1])).run(body || {}), { headers: head });
     } catch (e) {
       console.log('room', e && e.message);
@@ -46,6 +57,79 @@ export class Room extends DurableObject {
     if (q.do === 'who') { const n = {}; for (const v of (await this.db.list({ prefix: 'dev:' })).values()) n[v.who] = (n[v.who] || 0) + 1; return { ok: true, who: n }; }
     if (q.do === 'wipe') { await this.db.deleteAlarm(); await this.db.deleteAll(); return { ok: true }; }
     return { ok: false };
+  }
+
+  /* ---------- Videos: one room named «videos» knows them all, and each video has a room of its own ---------- */
+  film(id) { return this.env.ROOM.get(this.env.ROOM.idFromName('video:' + id)); }
+
+  async films(q) {
+    if (!HEX.test(q.room)) return { ok: false };
+    const owner = await this.db.get('owner');
+    if (owner && owner !== q.room) return { ok: false, why: 'owner' };
+    if (q.do === 'move') { if (owner && HEX.test(q.to)) await this.db.put('owner', q.to); return { ok: true }; } // the class key has changed
+    const all = await this.db.list({ prefix: 'film:' });
+    if (q.do === 'used') return { ok: true, used: Array.from(all.values()).reduce((n, f) => n + f.size, 0), max: ALL_MAX };
+    if (!HEX.test(q.id)) return { ok: false };
+    const key = 'film:' + q.id;
+    if (q.do === 'drop') { if (all.has(key)) { await this.film(q.id).filmDrop(); await this.db.delete(key); } return { ok: true }; }
+    if (q.do === 'end') {
+      if (!all.has(key) || !(await this.film(q.id).filmEnd())) return { ok: false };
+      await this.db.put(key, { ...all.get(key), done: true });
+      return { ok: true };
+    }
+    if (q.do !== 'start') return { ok: false };
+    const size = Math.floor(Number(q.size));
+    if (!(size > 0 && size <= FILE_MAX)) return { ok: false, why: 'size' };
+    for (const [k, f] of all) if (!f.done && k !== key && Date.now() - f.at > 864e5) { await this.film(k.slice(5)).filmDrop(); await this.db.delete(k); all.delete(k); } // left half way
+    if (all.has(key) || Array.from(all.values()).reduce((n, f) => n + f.size, 0) + size > ALL_MAX) return { ok: false, why: 'full' };
+    if (!owner) await this.db.put('owner', q.room);
+    await this.db.put(key, { size, at: Date.now(), done: false });
+    await this.film(q.id).filmStart(size);
+    return { ok: true };
+  }
+
+  async filmStart(size) { await this.db.put('film', { size, n: Math.ceil(size / PART), done: false }); }
+
+  async filmPart(i, part) {
+    const f = await this.db.get('film');
+    if (!f || f.done || i >= f.n || part.byteLength !== (i === f.n - 1 ? f.size - i * PART : PART)) return { ok: false };
+    await this.db.put('part:' + i, new Uint8Array(part));
+    await this.db.put('has:' + i, 1);
+    return { ok: true };
+  }
+
+  async filmEnd() {
+    const f = await this.db.get('film');
+    if (!f || (await this.db.list({ prefix: 'has:' })).size !== f.n) return false;
+    await this.db.put('film', { ...f, done: true });
+    return true;
+  }
+
+  async filmDrop() { await this.db.deleteAll(); }
+
+  async fetch(req) { // the phone asks for a stretch of the video at a time
+    const f = await this.db.get('film'), head = { 'Content-Type': 'video/mp4', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, max-age=604800', 'X-Content-Type-Options': 'nosniff', 'Access-Control-Allow-Origin': HOME };
+    if (!f || !f.done) return new Response('no', { status: 404 });
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.get('Range') || '');
+    let a = 0, b = f.size - 1;
+    if (m && (m[1] || m[2])) {
+      if (m[1]) { a = Number(m[1]); if (m[2]) b = Math.min(b, Number(m[2])); } else a = Math.max(0, f.size - Number(m[2]));
+      if (a > b) return new Response(null, { status: 416, headers: { 'Content-Range': 'bytes */' + f.size } });
+      head['Content-Range'] = `bytes ${a}-${b}/${f.size}`;
+    }
+    head['Content-Length'] = String(b - a + 1);
+    const db = this.db, pipe = new FixedLengthStream(b - a + 1), out = pipe.writable.getWriter();
+    (async () => {
+      try {
+        for (let at = a; at <= b;) {
+          const i = Math.floor(at / PART), part = await db.get('part:' + i, { noCache: true }), to = Math.min(b + 1, (i + 1) * PART);
+          await out.write(part.subarray(at - i * PART, to - i * PART));
+          at = to;
+        }
+        await out.close();
+      } catch (e) { out.abort(e).catch(() => {}); } // he moved on to another place in the video
+    })();
+    return new Response(pipe.readable, { status: head['Content-Range'] ? 206 : 200, headers: head });
   }
 
   keys() { // made once, inside the room, and the secret half never leaves it
