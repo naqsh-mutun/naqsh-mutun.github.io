@@ -4770,6 +4770,7 @@ ${spans.length ? `
                         <textarea id="fb_${sub.id}" class="grow" rows="2" oninput="growBox(this);fbDraft['${sub.id}']=this.value" data-half placeholder="تقييمك (الفارغ = أحسنت)" style="flex:1 0 100%;" aria-label="تقييم المعيد">
 ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</textarea>
                         <div id="note_${sub.id}" style="flex:1 0 100%;">${noteHtml(sub.id)}</div>
+                        ${many ? '' : `<button type="button" class="btn-outline btn-sm" style="flex:1 0 100%; white-space:normal;" onclick="openSubVerses('${sub.id}')">➕ سمّع أبياتاً غير هذه؟ اختر البيت المقصود</button>`}
                         ${fresh.length ? `
                           <div style="flex:1 0 100%;">
                             <div style="font-weight:700; font-size:14.5px; margin-bottom:6px;">${fresh.length > 1 ? 'ضع ✓ على ما أتقنه من الأبيات' : 'ضع ✓ على البيت إن أتقنه'} (لكل بيت نجمته):</div>
@@ -5033,6 +5034,68 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       document.getElementById('pass_' + id).dataset.touched = '1';
     }
 
+    /* ---------- The sound is of other verses than the student chose: the teacher says which ---------- */
+    let fixSub = null; // { id, text, verses: Set, lock }
+
+    function openSubVerses(id) {
+      const sub = state.submissions.find(x => x.id === id);
+      if (!sub) return;
+      const graded = (sub.marks || []).some(k => k.verses && k.verses.length); // what is graded already is of this poem
+      fixSub = { id, text: getTextById(sub.textId) ? sub.textId : '', verses: new Set(versesIn(sub)), lock: graded && !!getTextById(sub.textId) };
+      drawSubVerses();
+    }
+
+    function fixSubText(t) {
+      if (fixSub.text === t) return;
+      fixSub.text = t;
+      fixSub.verses = new Set();
+      drawSubVerses();
+    }
+
+    function fixSubVerse(n) {
+      if (fixSub.verses.has(n)) fixSub.verses.delete(n); else fixSub.verses.add(n);
+      drawSubVerses();
+    }
+
+    function drawSubVerses() {
+      const sub = state.submissions.find(x => x.id === fixSub.id);
+      if (!sub) return closeModal();
+      const t = getTextById(fixSub.text), stu = state.students.find(x => x.id === sub.studentId), known = (t && stu && (stu.memorized || {})[t.id]) || [];
+      const list = Array.from(fixSub.verses).sort((a, b) => a - b), old = document.getElementById('fixNums'), page = document.getElementById('globalModalContent'), top = old ? old.scrollTop : 0, pageTop = old ? page.scrollTop : 0;
+      openModal(`
+        <div class="modal-head">
+          <h3 class="sec-title" style="margin:0;">ما الذي سمّعه ${esc(sub.studentName)}؟</h3>
+          <button type="button" class="btn-soft btn-sm" onclick="closeModal()" aria-label="إغلاق">✕</button>
+        </div>
+        <div class="field-label">المتن</div>
+        <div class="chip-row" style="margin-bottom:12px;">${state.texts.filter(x => !fixSub.lock || x.id === fixSub.text).map(x => `<button type="button" class="btn-${x.id === fixSub.text ? 'primary' : 'soft'} btn-sm" aria-pressed="${x.id === fixSub.text}" onclick="fixSubText('${esc(x.id)}')">${esc(x.shortTitle || x.title)}</button>`).join('')}</div>
+        ${!t ? '<p style="margin:0;">اختر المتن أولاً.</p>' : `
+          <div class="field-label">المس الأبيات التي سمعتها في الصوت، والمس البيت مرة أخرى لإزالته</div>
+          <div id="fixNums" style="display:flex; flex-wrap:wrap; gap:8px; max-height:230px; overflow:auto; margin-bottom:10px;">
+            ${Array.from({ length: Number(t.verses) || 0 }, (_, i) => i + 1).map(n => `<button type="button" class="pass-verse" aria-pressed="${fixSub.verses.has(n)}" aria-label="البيت ${n}${known.includes(n) ? '، محفوظ' : ''}" onclick="fixSubVerse(${n})">${n}${known.includes(n) ? ' ★' : ''}</button>`).join('')}
+          </div>
+          ${known.length ? '<p style="margin:0 0 10px; font-size:14px; color:var(--text-muted);">★ أتقنه من قبل، ونجمته عنده.</p>' : ''}
+          ${list.slice(0, 12).some(n => verseText(t.id, n)) ? `<div class="vlines" data-noedit style="max-height:200px; overflow:auto; margin-bottom:10px;">${list.slice(0, 12).filter(n => verseText(t.id, n)).map(n => `<div class="vline"><span class="vn">${n}</span>${verseHtml(t.id, n)}</div>`).join('')}</div>` : ''}
+          <button type="button" class="btn-primary" style="width:100%;" ${list.length ? '' : 'disabled'} onclick="saveSubVerses()">${list.length ? `اعتمد: ${esc(runsText(list))}` : 'اختر بيتاً على الأقل'}</button>`}`);
+      const box = document.getElementById('fixNums');
+      if (box) box.scrollTop = top;
+      page.scrollTop = pageTop;
+    }
+
+    function saveSubVerses() {
+      const sub = state.submissions.find(x => x.id === fixSub.id), t = getTextById(fixSub.text), list = Array.from(fixSub.verses).sort((a, b) => a - b);
+      if (!sub || !t || !list.length) return closeModal();
+      const before = sub.textId === t.id ? versesIn(sub) : [], stu = state.students.find(x => x.id === sub.studentId), known = ((stu && stu.memorized) || {})[t.id] || [];
+      sub.textId = t.id;
+      sub.verseRange = runsText(list);
+      // the verses he has just added are ticked already, and the marks of the verses he took away go
+      ticks[sub.id] = list.filter(n => !known.includes(n) && (!before.includes(n) || (ticks[sub.id] || []).includes(n)));
+      closeModal();
+      saveState();
+      render();
+      showToast(list.every(n => known.includes(n)) ? 'عُدّلت الأبيات، وكلها متقنة من قبل.' : 'عُدّلت الأبيات، أرسل الآن تقييم ما عليه ✓');
+    }
+
     /* ---------- Pausing a recording and going on with it: the teacher's recorders only ---------- */
     const HOLDS = {
       note: { rec: () => noteRec, draw: () => drawNote(noteRec.id) },
@@ -5162,6 +5225,7 @@ ${esc(fbDraft[sub.id] === undefined ? sub.feedback || '' : fbDraft[sub.id])}</te
       }
       if (result === 'ok' && stu && t) {
         const set = new Set([...((stu.memorized || {})[t.id] || []), ...picked]);
+        stu.memorized = stu.memorized || {};
         stu.memorized[t.id] = Array.from(set).sort((a, b) => a - b);
         const left = leftOf(list);
         close = !left.length;
