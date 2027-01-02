@@ -223,7 +223,14 @@
     const old = String((state.arenaTexts || {})[k] || '').trim(), all = state.arenaPacks || {};
     return (old ? [{ id: 'old', k, title: OLD, v: old }] : []).concat(Object.keys(all).filter(id => all[id] && all[id].k === k).sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).map(id => ({ ...all[id], id })));
   }
-  const chosen = k => packs(k).filter(x => !(setup && setup.off.has(x.title))).map(x => x.v);
+  const linesOf = v => String(v).split('\n').filter(x => x.trim());
+  const cutOf = (k, title) => setup.cut[k + '|' + title] || (setup.cut[k + '|' + title] = { from: 0, to: 0, half: false });
+  function chosen(k) { // the texts of the race, each with the lines he chose from it
+    return packs(k).filter(x => !(setup && setup.off.has(x.title))).map(x => {
+      const c = setup && setup.kind === k ? cutOf(k, x.title) : {};
+      return c.from ? linesOf(x.v).slice(c.from - 1, c.to).join('\n') : x.v;
+    });
+  }
   const titlesFor = kind => Array.from(new Set(Object.keys(KINDS).filter(k => !KINDS[k].v && (kind === 'mix' || kind === k)).reduce((l, k) => l.concat(packs(k).map(x => x.title)), [])));
 
   function readLines(k, raw) { // [{ q, a, x, full } or { bad }]
@@ -342,7 +349,7 @@
   };
 
   /* ---------- The teacher prepares ---------- */
-  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', from: 0, to: 0, half: false, off: new Set(), count: 10, sec: 45 });
+  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', from: 0, to: 0, half: false, off: new Set(), cut: {}, count: 10, sec: 45 });
 
   window.arenaHost = async function () {
     paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳</p></div>');
@@ -357,15 +364,16 @@
     drawSetup();
   };
 
-  window.arenaSet = function (key, v) {
+  window.arenaSet = function (key, v, i) { // i: which written text, for its lines
+    const cut = i === undefined ? setup : cutOf(setup.kind, titlesFor(setup.kind)[i]);
     if (key === 'all') { const all = activeStudents(), full = all.every(x => setup.stu.has(x.id)); setup.stu = new Set(full ? [] : all.map(x => x.id)); }
     else if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
     else if (key === 'pack') { const t = titlesFor(setup.kind)[v]; if (setup.off.has(t)) setup.off.delete(t); else setup.off.add(t); }
     else if (key === 'verse') { // the first touch is the beginning, the second is the end
-      if (setup.half) { setup.to = Math.max(setup.from, v); setup.from = Math.min(setup.from, v); setup.half = false; }
-      else { setup.from = setup.to = v; setup.half = true; }
+      if (cut.half) { cut.to = Math.max(cut.from, v); cut.from = Math.min(cut.from, v); cut.half = false; }
+      else { cut.from = cut.to = v; cut.half = true; }
     }
-    else if (key === 'first') { const l = versesFor([], setup.text); setup.half = false; setup.from = v ? l[0].n : 0; setup.to = v ? l[Math.min(v, l.length) - 1].n : 0; }
+    else if (key === 'first') { const l = i === undefined ? versesFor([], setup.text).map(x => x.n) : [1, v]; cut.half = false; cut.from = v ? l[0] : 0; cut.to = v ? l[Math.min(v, l.length) - 1] : 0; }
     else setup[key] = v;
     if (key === 'text') { setup.from = setup.to = 0; setup.half = false; }
     if (key === 'kind') setup.sec = v === 'after' || v === 'mix' ? 45 : KINDS[v].v ? 20 : v === 'order' ? 30 : 20;
@@ -374,21 +382,33 @@
     box().scrollTop = top;
   };
 
-  function verseRange() { // from which verse to which, of the chosen poem
-    if (!setup.text) return '';
-    const l = versesFor([], setup.text).map(x => x.n), on = n => !setup.from || (n >= setup.from && n <= setup.to), n = l.filter(on).length;
-    const say = k => k === 1 ? 'بيت واحد' : k === 2 ? 'بيتان' : k < 11 ? k + ' أبيات' : k + ' بيتاً';
-    const quick = (v, label, yes) => `<button type="button" class="ar-chip ${yes ? 'on' : ''}" aria-pressed="${yes}" onclick="arenaSet('first', ${v})">${label}</button>`;
-    return `<h4 style="margin-top:8px;">كم بيتاً يتسابقون عليها؟</h4>
-      <div class="ar-chips">${quick(0, `كل المتن (${l.length})`, !setup.from)}${[5, 10, 15, 20].filter(k => k < l.length).map(k => quick(k, `أول ${k}`, !setup.half && setup.from === l[0] && setup.to === l[k - 1])).join('')}</div>
-      <p style="margin:0 0 8px; line-height:1.8;">${setup.half ? `البداية: البيت ${setup.from}. المس الآن آخر بيت.` : 'أو المس أول بيت، ثم آخر بيت:'}</p>
-      <div class="ar-nums">${l.map(k => `<button type="button" class="${on(k) ? 'on' : ''}" aria-pressed="${on(k)}" aria-label="البيت ${k}" onclick="arenaSet('verse', ${k})">${k}</button>`).join('')}</div>
-      <p id="arRange" style="margin:8px 0 0; font-weight:700;">${setup.from ? `من البيت ${setup.from} إلى ${setup.to} — ${say(n)}` : `المتن كله — ${say(n)}`}</p>`;
+  const NOUN = { verse: ['بيت واحد', 'بيتان', 'أبيات', 'بيتاً', 'البيت', 'المتن كله', 'كم بيتاً يتسابقون عليها؟', 'أول بيت، ثم آخر بيت'],
+    order: ['شطر واحد', 'شطران', 'أشطر', 'شطراً', 'الشطر', 'النص كله', 'كم شطراً يتسابقون عليها؟', 'أول شطر، ثم آخر شطر'],
+    ask: ['سؤال واحد', 'سؤالان', 'أسئلة', 'سؤالاً', 'السؤال', 'النص كله', 'كم سؤالاً يتسابقون عليها؟', 'أول سؤال، ثم آخر سؤال'] };
+
+  function rangeBox(l, cut, w, title, i) { // from which number to which
+    const on = n => !cut.from || (n >= cut.from && n <= cut.to), n = l.filter(on).length, at = i === undefined ? '' : ', ' + i;
+    const say = k => k === 1 ? w[0] : k === 2 ? w[1] : k < 11 ? k + ' ' + w[2] : k + ' ' + w[3];
+    const quick = (v, label, yes) => `<button type="button" class="ar-chip ${yes ? 'on' : ''}" aria-pressed="${yes}" onclick="arenaSet('first', ${v}${at})">${label}</button>`;
+    return `<h4 style="margin-top:8px;">${title}</h4>
+      <div class="ar-chips">${quick(0, `${at ? 'الكل' : 'كل المتن'} (${l.length})`, !cut.from)}${[5, 10, 15, 20].filter(k => k < l.length).map(k => quick(k, `أول ${k}`, !cut.half && cut.from === l[0] && cut.to === l[k - 1])).join('')}</div>
+      <p style="margin:0 0 8px; line-height:1.8;">${cut.half ? `البداية: ${w[4]} ${cut.from}. المس الآن الأخير.` : `أو المس ${w[7]}:`}</p>
+      <div class="ar-nums">${l.map(k => `<button type="button" class="${on(k) ? 'on' : ''}" aria-pressed="${on(k)}" aria-label="${w[4]} ${k}" onclick="arenaSet('verse', ${k}${at})">${k}</button>`).join('')}</div>
+      <p class="ar-range" ${at ? '' : 'id="arRange"'} style="margin:8px 0; font-weight:700;">${cut.from ? `من ${w[4]} ${cut.from} إلى ${cut.to} — ${say(n)}` : `${w[5]} — ${say(n)}`}</p>`;
+  }
+
+  function verseRange() { // of the poem chosen for the voice games
+    return !setup.text ? '<p style="margin:4px 0 0; line-height:1.8;">👆 المس اسم المتن لتختار أبياته وعددها.</p>' : rangeBox(versesFor([], setup.text).map(x => x.n), setup, NOUN.verse, NOUN.verse[6]);
+  }
+
+  function packRanges(k) { // of every written text he chose
+    const l = titlesFor(k), all = packs(k);
+    return l.map((t, i) => setup.off.has(t) ? '' : rangeBox(linesOf(all.find(x => x.title === t).v).map((x, j) => j + 1), cutOf(k, t), NOUN[k] || NOUN.verse, `📖 ${esc(t)}: ${(NOUN[k] || NOUN.verse)[6]}`, i)).join('');
   }
 
   function packChips(k) { // which of his texts they race on: one, two or all of them
     const l = titlesFor(k);
-    return !l.length ? '' : `<div class="ar-packs"><p>${l.length > 1 ? 'المس النصوص التي تريدها، نصاً أو أكثر:' : 'النص:'}</p><div class="ar-chips">${l.map((t, i) => { const on = !setup.off.has(t); return `<button type="button" class="ar-chip ${on ? 'on' : ''}" aria-pressed="${on}" onclick="arenaSet('pack', ${i})">${on ? '✓ ' : ''}${esc(t)}</button>`; }).join('')}</div></div>`;
+    return !l.length ? '' : `<div class="ar-packs"><p>${l.length > 1 ? 'المس النصوص التي تريدها، نصاً أو أكثر:' : 'النص:'}</p><div class="ar-chips">${l.map((t, i) => { const on = !setup.off.has(t); return `<button type="button" class="ar-chip ${on ? 'on' : ''}" aria-pressed="${on}" onclick="arenaSet('pack', ${i})">${on ? '✓ ' : ''}${esc(t)}</button>`; }).join('')}</div>${k === 'mix' ? '' : packRanges(k)}</div>`;
   }
 
   function drawSetup() {
@@ -409,7 +429,7 @@
         ${chip('text', '', `ما حفظوه جميعاً (${versesFor(ids, '').length})`)}${texts.map(t => chip('text', t.id, esc(t.shortTitle || t.title))).join('')}</div>
         ${verseRange()}
         ${texts.length ? '' : '<p style="margin:4px 0 0; line-height:1.8;">لا يوجد صوت مقسّم بعد. قسّم صوتاً من «الدروس الصوتية».</p>'}</div>` : ''}
-      ${ids.length && have < 3 ? `<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">${voice ? 'لا تكفي الأبيات لهذه اللعبة.' : 'لا تكفي الأسئلة لهذه اللعبة.'} ${!voice ? 'اختر نصاً آخر معه، أو زد أسطره.' : setup.text && setup.from && voice ? 'زد عدد الأبيات، أو اختر لعبة أخرى.' : 'قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.'}</p>` : ''}
+      ${ids.length && have < 3 ? `<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">${voice ? 'لا تكفي الأبيات لهذه اللعبة.' : 'لا تكفي الأسئلة لهذه اللعبة.'} ${!voice ? 'زد العدد، أو اختر نصاً آخر معه.' : setup.text && setup.from && voice ? 'زد عدد الأبيات، أو اختر لعبة أخرى.' : 'قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.'}</p>` : ''}
       <div class="ar-box"><h4>عدد الأسئلة</h4><div class="ar-chips">${[5, 10, 15].map(x => chip('count', x, x)).join('')}</div>
         <h4 style="margin-top:8px;">مهلة السؤال</h4><div class="ar-chips">${[10, 20, 30, 45, 60].map(x => chip('sec', x, x + ' ث')).join('')}</div></div>
       <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">${ids.length ? '📨 ادعُهم إلى اللعبة' : 'اختر من يشارك'}</button>
@@ -475,6 +495,7 @@
     if (e.id === 'old') dropPack(k, 'old');
     state.arenaPacks = { ...(state.arenaPacks || {}), [id]: { k, title, v, at: was && was.at || Date.now() } };
     if (setup) setup.off.delete(title);
+    if (setup && v !== e.v) delete setup.cut[k + '|' + title]; // its lines have changed
     saveState();
     showToast('حُفظ النص ✓');
     leave();
