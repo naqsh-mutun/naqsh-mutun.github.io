@@ -54,6 +54,8 @@
   #arena .ar-pair { display: flex; margin: 0 0 8px; }
   #arena .ar-pair .ar-kind { margin: 0; flex: 1; }
   #arena .ar-pair .ar-edit { margin-right: 8px; flex: none; min-width: 74px; }
+  #arena .ar-packs { margin: 0 0 12px; padding: 10px 12px 2px; border-radius: 14px; background: rgba(0,0,0,.22); }
+  #arena .ar-packs p, #arena .ar-pack p { margin: 0 0 8px; line-height: 1.7; }
   #arena .ar-kind:disabled { opacity: .5; }
   #arena textarea { width: 100%; min-height: 190px; box-sizing: border-box; border-radius: 14px; border: 2px solid #d9a02d; background: #fdf6e3; color: #2b1f05; font-size: 18px; line-height: 2; padding: 12px; }
   #arena .ar-prev { background: rgba(255,255,255,.08); border-radius: 12px; padding: 9px 12px; margin-bottom: 7px; line-height: 1.8; }
@@ -217,7 +219,14 @@
   }
 
   /* ---------- Written questions: only what the teacher himself has typed ---------- */
-  const typed = k => String((state.arenaTexts || {})[k] || '');
+  // Every game has as many texts as he likes, each under the name of its poem. A text typed before they had names keeps its old place until he edits it.
+  const OLD = 'نص سابق بلا اسم';
+  function packs(k) {
+    const old = String((state.arenaTexts || {})[k] || '').trim(), all = state.arenaPacks || {};
+    return (old ? [{ id: 'old', k, title: OLD, v: old }] : []).concat(Object.keys(all).filter(id => all[id] && all[id].k === k).sort((a, b) => (all[a].at || 0) - (all[b].at || 0)).map(id => ({ ...all[id], id })));
+  }
+  const chosen = k => packs(k).filter(x => !(setup && setup.off.has(x.title))).map(x => x.v);
+  const titlesFor = kind => Array.from(new Set(Object.keys(KINDS).filter(k => !KINDS[k].v && (kind === 'mix' || kind === k)).reduce((l, k) => l.concat(packs(k).map(x => x.title)), [])));
 
   function readLines(k, raw) { // [{ q, a, x, full } or { bad }]
     const out = [], lines = String(raw).split('\n').map(x => x.trim());
@@ -242,10 +251,10 @@
     return out;
   }
 
-  function written(k, raw) { // ready questions; the wrong choices are the answers of the other lines
-    const good = readLines(k, raw === undefined ? typed(k) : raw).filter(x => !x.bad), out = [];
+  function written(k, raws) { // ready questions; the wrong choices are the answers of the other lines, of the same poem first
+    const good = (raws || chosen(k)).reduce((l, raw, p) => l.concat(readLines(k, raw).filter(x => !x.bad).map(x => ({ ...x, p }))), []), out = [];
     good.forEach(x => {
-      const base = { k, q: x.q, full: x.full, tag: '«' + x.full.replace(/ \.\.\. /g, ' ').split(' ').slice(0, 4).join(' ') + '..»' };
+      const base = { k, p: x.p, q: x.q, full: x.full, tag: '«' + x.full.replace(/ \.\.\. /g, ' ').split(' ').slice(0, 4).join(' ') + '..»' };
       if (k === 'order') {
         const w = x.a.split(' ');
         let o = shuffle(w);
@@ -253,11 +262,19 @@
         return out.push({ ...base, o, a: x.a });
       }
       const seen = [bare(x.a)], list = [x.a];
-      (x.x || []).concat(x.x && x.x.length ? [] : shuffle(good.filter(y => y !== x && y.a !== x.q).map(y => y.a))).forEach(y => { if (list.length < 4 && !seen.includes(bare(y))) { seen.push(bare(y)); list.push(y); } });
+      (x.x || []).concat(x.x && x.x.length ? [] : shuffle(good.filter(y => y !== x && y.a !== x.q)).sort((y, z) => (z.p === x.p) - (y.p === x.p)).map(y => y.a)).forEach(y => { if (list.length < 4 && !seen.includes(bare(y))) { seen.push(bare(y)); list.push(y); } });
       if (list.length < 2) return;
       const o = shuffle(list);
       out.push({ ...base, o, a: o.indexOf(x.a) });
     });
+    return out;
+  }
+
+  function evenly(qs) { // each text takes its turn, so that a long one does not crowd out a short one
+    const by = {}, out = [];
+    shuffle(qs).forEach(q => { const p = q.p; delete q.p; (by[p] = by[p] || []).push(q); });
+    const heaps = shuffle(Object.keys(by).map(p => by[p]));
+    while (heaps.some(h => h.length)) heaps.forEach(h => { if (h.length) out.unshift(h.pop()); });
     return out;
   }
 
@@ -275,7 +292,7 @@
 
   function questions(o) {
     const { pool, wide } = raceVerses(o), kinds = (o.kind === 'mix' ? Object.keys(KINDS) : [o.kind]);
-    const heaps = kinds.map(k => shuffle(KINDS[k].v ? pool.map(v => spoken(k, v, pool, wide)).filter(Boolean) : written(k))).filter(h => h.length), out = [];
+    const heaps = kinds.map(k => KINDS[k].v ? shuffle(pool.map(v => spoken(k, v, pool, wide)).filter(Boolean)) : evenly(written(k))).filter(h => h.length), out = [];
     for (let i = 0; out.length < o.count && heaps.some(h => h.length); i++) { const h = heaps[i % heaps.length]; if (h.length) out.push(h.pop()); }
     return out;
   }
@@ -327,7 +344,7 @@
   };
 
   /* ---------- The teacher prepares ---------- */
-  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', from: 0, to: 0, half: false, count: 10, sec: 45 });
+  const blank = () => ({ stu: new Set(activeStudents().map(x => x.id)), kind: 'after', text: '', from: 0, to: 0, half: false, off: new Set(), count: 10, sec: 45 });
 
   window.arenaHost = async function () {
     paint('<div class="ar"><p style="text-align:center; padding-top:40vh;">⏳</p></div>');
@@ -345,6 +362,7 @@
   window.arenaSet = function (key, v) {
     if (key === 'all') { const all = activeStudents(), full = all.every(x => setup.stu.has(x.id)); setup.stu = new Set(full ? [] : all.map(x => x.id)); }
     else if (key === 'stu') { if (setup.stu.has(v)) setup.stu.delete(v); else setup.stu.add(v); }
+    else if (key === 'pack') { const t = titlesFor(setup.kind)[v]; if (setup.off.has(t)) setup.off.delete(t); else setup.off.add(t); }
     else if (key === 'verse') { // the first touch is the beginning, the second is the end
       if (setup.half) { setup.to = Math.max(setup.from, v); setup.from = Math.min(setup.from, v); setup.half = false; }
       else { setup.from = setup.to = v; setup.half = true; }
@@ -370,6 +388,11 @@
       <p id="arRange" style="margin:8px 0 0; font-weight:700;">${setup.from ? `من البيت ${setup.from} إلى ${setup.to} — ${say(n)}` : `المتن كله — ${say(n)}`}</p>`;
   }
 
+  function packChips(k) { // which of his texts they race on: one, two or all of them
+    const l = titlesFor(k);
+    return !l.length ? '' : `<div class="ar-packs"><p>${l.length > 1 ? 'المس النصوص التي تريدها، نصاً أو أكثر:' : 'النص:'}</p><div class="ar-chips">${l.map((t, i) => { const on = !setup.off.has(t); return `<button type="button" class="ar-chip ${on ? 'on' : ''}" aria-pressed="${on}" onclick="arenaSet('pack', ${i})">${on ? '✓ ' : ''}${esc(t)}</button>`; }).join('')}</div></div>`;
+  }
+
   function drawSetup() {
     const ids = Array.from(setup.stu), chip = (key, v, label) => `<button type="button" class="ar-chip ${setup[key] === v ? 'on' : ''}" aria-pressed="${setup[key] === v}" onclick="arenaSet('${key}', ${typeof v === 'number' ? v : `'${v}'`})">${label}</button>`;
     const kindBtn = (k, small) => `<button type="button" class="ar-chip ar-kind ${setup.kind === k ? 'on' : ''}" aria-pressed="${setup.kind === k}" onclick="arenaSet('kind', '${k}')">${KINDS[k].icon} ${KINDS[k].name}<small>${small || KINDS[k].desc}</small></button>`;
@@ -381,14 +404,14 @@
       <div class="ar-box"><h4>من يشارك؟</h4><div class="ar-chips" style="margin-bottom:8px;">${(full => `<button type="button" class="ar-chip ${full ? 'on' : ''}" id="arAll" aria-pressed="${full}" onclick="arenaSet('all')">${full ? '✓ ' : ''}الكل</button>`)(activeStudents().every(x => setup.stu.has(x.id)))}</div><div class="ar-chips">${activeStudents().map(x => `<button type="button" class="ar-chip ${setup.stu.has(x.id) ? 'on' : ''}" aria-pressed="${setup.stu.has(x.id)}" onclick="arenaSet('stu', '${x.id}')">${setup.stu.has(x.id) ? '✓ ' : ''}${esc(x.name)} <small>(${getStudentStats(x).totalVerses}★)</small></button>`).join('')}</div></div>
       <div class="ar-box"><h4>🔊 تحديات صوتية</h4>${Object.keys(KINDS).filter(k => KINDS[k].v).map(k => kindBtn(k)).join('')}</div>
       <div class="ar-box"><h4>✍️ تحديات مكتوبة، بنصوصك أنت</h4>
-        ${Object.keys(KINDS).filter(k => !KINDS[k].v).map(k => { const n = written(k).length; return `<div class="ar-pair">${n >= 3 ? kindBtn(k, `${KINDS[k].desc} (الأسئلة: ${n})`) : `<button type="button" class="ar-chip ar-kind" disabled>${KINDS[k].icon} ${KINDS[k].name}<small>${n ? 'أضف 3 أسئلة على الأقل' : 'فارغة، تنتظر نصوصك'}</small></button>`}<button type="button" class="ar-chip ar-edit" onclick="arenaEdit('${k}')">✏️ ${n ? 'تعديل' : 'أضف'}</button></div>`; }).join('')}
+        ${Object.keys(KINDS).filter(k => !KINDS[k].v).map(k => { const l = packs(k), n = written(k, l.map(x => x.v)).length, now = setup.kind === k; return `<div class="ar-pair">${n >= 3 ? kindBtn(k, `${KINDS[k].desc} (${l.length > 1 ? `النصوص: ${l.length}، ` : ''}الأسئلة: ${now ? written(k).length : n})`) : `<button type="button" class="ar-chip ar-kind" disabled>${KINDS[k].icon} ${KINDS[k].name}<small>${n ? 'أضف 3 أسئلة على الأقل' : 'فارغة، تنتظر نصوصك'}</small></button>`}<button type="button" class="ar-chip ar-edit" onclick="arenaTexts('${k}')">✏️ ${l.length ? 'النصوص' : 'أضف'}</button></div>${now ? packChips(k) : ''}`; }).join('')}
       </div>
-      <div class="ar-box"><h4>🎲 منوّعة</h4><button type="button" class="ar-chip ar-kind ${setup.kind === 'mix' ? 'on' : ''}" aria-pressed="${setup.kind === 'mix'}" onclick="arenaSet('kind', 'mix')">من كل الألعاب الجاهزة<small>الصوتية، وما أضفت نصوصه من المكتوبة.</small></button></div>
+      <div class="ar-box"><h4>🎲 منوّعة</h4><button type="button" class="ar-chip ar-kind ${setup.kind === 'mix' ? 'on' : ''}" aria-pressed="${setup.kind === 'mix'}" onclick="arenaSet('kind', 'mix')">من كل الألعاب الجاهزة<small>الصوتية، وما أضفت نصوصه من المكتوبة.</small></button>${setup.kind === 'mix' ? packChips('mix') : ''}</div>
       ${voice ? `<div class="ar-box"><h4>أبيات التحدي الصوتي</h4><div class="ar-chips">
         ${chip('text', '', `ما حفظوه جميعاً (${versesFor(ids, '').length})`)}${texts.map(t => chip('text', t.id, esc(t.shortTitle || t.title))).join('')}</div>
         ${verseRange()}
         ${texts.length ? '' : '<p style="margin:4px 0 0; line-height:1.8;">لا يوجد صوت مقسّم بعد. قسّم صوتاً من «الدروس الصوتية».</p>'}</div>` : ''}
-      ${ids.length && have < 3 ? `<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">لا تكفي الأبيات لهذه اللعبة. ${setup.text && setup.from && voice ? 'زد عدد الأبيات، أو اختر لعبة أخرى.' : 'قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.'}</p>` : ''}
+      ${ids.length && have < 3 ? `<p style="margin:0 0 12px; color:#ffd1a8; line-height:1.8;">${voice ? 'لا تكفي الأبيات لهذه اللعبة.' : 'لا تكفي الأسئلة لهذه اللعبة.'} ${!voice ? 'اختر نصاً آخر معه، أو زد أسطره.' : setup.text && setup.from && voice ? 'زد عدد الأبيات، أو اختر لعبة أخرى.' : 'قلّل المشاركين، أو اختر متناً، أو لعبة أخرى.'}</p>` : ''}
       <div class="ar-box"><h4>عدد الأسئلة</h4><div class="ar-chips">${[5, 10, 15].map(x => chip('count', x, x)).join('')}</div>
         <h4 style="margin-top:8px;">مهلة السؤال</h4><div class="ar-chips">${[10, 20, 30, 45, 60].map(x => chip('sec', x, x + ' ث')).join('')}</div></div>
       <button type="button" class="ar-go" ${can ? '' : 'disabled'} onclick="arenaInvite()">${ids.length ? '📨 ادعُهم إلى اللعبة' : 'اختر من يشارك'}</button>
@@ -396,35 +419,72 @@
     </div>`);
   }
 
-  /* The teacher types the texts of a written game */
-  window.arenaEdit = function (k) {
-    const g = KINDS[k];
+  /* The teacher types the texts of a written game, each poem alone */
+  window.arenaTexts = function (k) {
+    const g = KINDS[k], l = packs(k);
+    if (!l.length) return arenaEdit(k);
     paint(`<div class="ar">
-      <div class="ar-top"><strong>${g.icon} نصوص «${g.name}»</strong><button type="button" class="ar-x" onclick="arenaEditDone('${k}', false)">رجوع</button></div>
-      <p style="margin:0 0 10px; line-height:1.9; font-size:16px;">${g.how}</p>
-      <textarea id="arText" class="book-font" aria-label="نصوص ${g.name}" placeholder="${esc(g.eg)}" oninput="arenaPreview('${k}')">${'\n' + esc(typed(k))}</textarea>
+      <div class="ar-top"><strong>${g.icon} نصوص «${g.name}»</strong><button type="button" class="ar-x" onclick="arenaSetup()">رجوع</button></div>
+      ${l.map(x => `<div class="ar-box ar-pack"><h4>📖 ${esc(x.title)}</h4><p>الأسئلة: ${written(k, [x.v]).length}</p>
+        <button type="button" class="ar-chip" onclick="arenaEdit('${k}', '${x.id}')">✏️ تعديل</button> <button type="button" class="ar-chip" onclick="arenaDrop('${k}', '${x.id}')">🗑️ حذف</button></div>`).join('')}
+      <button type="button" class="ar-go" onclick="arenaEdit('${k}')">➕ أضف نص متن آخر</button>
+    </div>`);
+  };
+  window.arenaSetup = () => drawSetup();
+
+  let editing = null; // { k, id, title, v } as it was when he opened it
+  window.arenaEdit = function (k, id) {
+    const g = KINDS[k], x = packs(k).find(y => y.id === id);
+    editing = { k, id: x ? id : '', title: x && id !== 'old' ? x.title : '', v: x ? x.v : '' };
+    paint(`<div class="ar">
+      <div class="ar-top"><strong>${g.icon} نص لـ«${g.name}»</strong><button type="button" class="ar-x" onclick="arenaEditDone('${k}', false)">رجوع</button></div>
+      <h4>اسم المتن</h4>
+      <div class="ar-chips">${state.texts.map((t, i) => `<button type="button" class="ar-chip" onclick="arenaName(${i})">${esc(t.shortTitle || t.title)}</button>`).join('')}</div>
+      <input id="arName" class="ar-in" maxlength="40" aria-label="اسم المتن" placeholder="المس اسماً، أو اكتب غيره" value="${esc(editing.title)}" />
+      <h4 style="margin-top:14px;">النص</h4>
+      <p style="margin:0 0 10px; line-height:1.9; font-size:16px;">${g.how.replace(' اترك سطراً فارغاً بين متن وآخر.', '')}</p>
+      <textarea id="arText" class="book-font" aria-label="نصوص ${g.name}" placeholder="${esc(g.eg)}" oninput="arenaPreview('${k}')">${'\n' + esc(editing.v)}</textarea>
       <button type="button" class="ar-go" style="margin:12px 0;" onclick="arenaEditDone('${k}', true)">💾 حفظ</button>
       <div id="arPrev"></div>
     </div>`);
     arenaPreview(k);
   };
+  window.arenaName = function (i) { const t = state.texts[i]; document.getElementById('arName').value = t.shortTitle || t.title; };
 
   window.arenaPreview = function (k) {
-    const raw = document.getElementById('arText').value, all = readLines(k, raw), n = written(k, raw).length;
+    const raw = document.getElementById('arText').value, all = readLines(k, raw), n = written(k, [raw]).length;
     document.getElementById('arPrev').innerHTML = !raw.trim() ? '' : `<h4>${n >= 3 ? `✓ جاهزة، عدد الأسئلة: ${n}` : `${n} من 3 أسئلة على الأقل`}</h4>` + all.map(x => x.bad
       ? `<div class="ar-prev bad">⚠️ ${esc(x.bad)}<br><small>${x.why}</small></div>`
       : `<div class="ar-prev book-font">${k === 'order' ? '' : esc(x.q) + '<br>'}<span style="color:#8ff0b5;">✓ ${esc(x.a)}</span>${x.x && x.x.length ? `<br><small>✗ ${x.x.map(esc).join('، ')}</small>` : ''}</div>`).join('');
   };
 
+  function dropPack(k, id) {
+    if (id === 'old') state.arenaTexts = { ...(state.arenaTexts || {}), [k]: '' };
+    else { state.arenaPacks = { ...(state.arenaPacks || {}) }; delete state.arenaPacks[id]; }
+  }
+
   window.arenaEditDone = function (k, save, sure) {
-    const v = document.getElementById('arText').value.trim();
-    if (!save && v !== typed(k).trim() && !sure) return askConfirm('الرجوع دون حفظ', 'لم تحفظ ما كتبته. هل تريد الرجوع دون حفظه؟', 'نعم، ارجع', () => arenaEditDone(k, false, true));
-    if (save) {
-      state.arenaTexts = { ...(state.arenaTexts || {}), [k]: v };
-      saveState();
-      showToast('حُفظت النصوص ✓');
+    const v = document.getElementById('arText').value.trim(), title = document.getElementById('arName').value.trim().replace(/\s+/g, ' '), e = editing;
+    const leave = () => packs(k).length ? arenaTexts(k) : drawSetup();
+    if (!save) {
+      if ((v !== e.v.trim() || title !== e.title) && !sure) return askConfirm('الرجوع دون حفظ', 'لم تحفظ ما كتبته. هل تريد الرجوع دون حفظه؟', 'نعم، ارجع', () => arenaEditDone(k, false, true));
+      return leave();
     }
-    drawSetup();
+    if (!v) return showToast('اكتب النص أولاً.');
+    if (!title) { showToast('اختر اسم المتن أو اكتبه.'); return document.getElementById('arName').focus(); }
+    if (packs(k).some(x => x.id !== e.id && x.title === title)) return showToast(`«${title}» له نص في هذه اللعبة. عدّله، أو اكتب اسماً آخر.`);
+    const id = e.id && e.id !== 'old' ? e.id : newMediaId('p'), was = (state.arenaPacks || {})[id];
+    if (e.id === 'old') dropPack(k, 'old');
+    state.arenaPacks = { ...(state.arenaPacks || {}), [id]: { k, title, v, at: was && was.at || Date.now() } };
+    if (setup) setup.off.delete(title);
+    saveState();
+    showToast('حُفظ النص ✓');
+    leave();
+  };
+
+  window.arenaDrop = function (k, id) {
+    const x = packs(k).find(y => y.id === id);
+    if (x) askConfirm('حذف النص', `هل تريد حذف نص «${x.title}» من لعبة «${KINDS[k].name}»؟`, 'نعم، احذف', () => { dropPack(k, id); saveState(); showToast('حُذف النص'); if (packs(k).length) arenaTexts(k); else drawSetup(); });
   };
 
   const headOf = (qs, st) => ({ id: newMediaId('g'), to: Array.from(setup.stu), st, at: 0, n: qs.length, sec: setup.sec, kind: setup.kind });
